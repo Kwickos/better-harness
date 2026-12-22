@@ -1,6 +1,6 @@
 [package]
 name = "better-harness"
-version = "0.4.0-beta.1"
+version = "0.4.0-beta.2"
 description = "Lightweight harness for the claude CLI (a replacement for the Code tab of Claude Desktop)"
 edition = "2021"
 rust-version = "1.80"
