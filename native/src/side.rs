@@ -4,13 +4,15 @@ use crate::app::*;
 use crate::engine::i18n::tr;
 use crate::ink::Ink;
 use crate::motion::SLIDE;
-use crate::view::{BAR, Cx};
+use crate::view::{Acts, BAR, Cx, fading, icon};
+use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Side {
     Files,
     Changes,
+    Terminal,
     Browser,
     Phone,
     Pages,
@@ -22,6 +24,7 @@ impl Side {
         match self {
             Side::Files => "pane-files",
             Side::Changes => "pane-changes",
+            Side::Terminal => "pane-terminal",
             Side::Browser => "pane-browser",
             Side::Phone => "pane-phone",
             Side::Pages => "pane-pages",
@@ -34,6 +37,7 @@ impl Side {
         match self {
             Side::Files => "pane-files-on",
             Side::Changes => "pane-changes-on",
+            Side::Terminal => "pane-terminal-on",
             Side::Browser => "pane-browser-on",
             Side::Phone => "pane-phone-on",
             Side::Pages => "pane-pages-on",
@@ -45,6 +49,7 @@ impl Side {
         match self {
             Side::Files => tr("Files", "Fichiers"),
             Side::Changes => tr("Changes", "Changements"),
+            Side::Terminal => tr("Terminal", "Terminal"),
             Side::Browser => tr("Browser and servers", "Navigateur et serveurs"),
             Side::Phone => tr("iOS simulator", "Simulateur iOS"),
             Side::Pages => tr("Published pages", "Pages publiées"),
@@ -56,6 +61,7 @@ impl Side {
         match self {
             Side::Files => "⇧⌘F",
             Side::Changes => "⌘D",
+            Side::Terminal => "⇧⌘T",
             Side::Browser => "⇧⌘B",
             Side::Phone => "⇧⌘S",
             Side::Pages => "",
@@ -74,8 +80,8 @@ impl Shell {
         // Without a project there is nothing to compare, and no file until Claude makes some.
         let mut all = match self.loose(&self.cwd()) {
             true if talk.is_none() => vec![Side::Browser],
-            true => vec![Side::Files, Side::Browser],
-            false => vec![Side::Files, Side::Changes, Side::Browser],
+            true => vec![Side::Files, Side::Terminal, Side::Browser],
+            false => vec![Side::Files, Side::Changes, Side::Terminal, Side::Browser],
         };
         if self.hub.is_none() || crate::engine::simulator::available() {
             all.push(Side::Phone);
@@ -93,6 +99,9 @@ impl Shell {
         if self.side == Some(side) {
             if side == Side::Browser && self.at_work() {
                 self.hands_off.insert(self.page_key());
+            }
+            if self.typing_in(window, cx).is_some() {
+                self.input.update(cx, |i, cx| i.focus(window, cx));
             }
             return self.close_side(cx);
         }
@@ -122,6 +131,10 @@ impl Shell {
         match side {
             Side::Files => self.list_files(cx),
             Side::Changes => self.load_changes(cx),
+            Side::Terminal => {
+                self.wake_term(window, cx);
+                self.focus_term(window, cx);
+            }
             Side::Browser => self.follow_folder(window, cx),
             Side::Phone => self.refresh_devices(cx),
             Side::Pages => self.first_page(cx),
@@ -167,6 +180,7 @@ impl Shell {
         match side {
             Side::Files => self.files_view(k, cx),
             Side::Changes => self.changes_pane(k, cx).into_any_element(),
+            Side::Terminal => self.term_view(k, cx),
             Side::Browser => self.pane_view(k, cx),
             Side::Phone => self.phone_view(k, cx),
             Side::Pages => self.pages_view(k, cx),
@@ -224,4 +238,44 @@ impl Shell {
 /// Top of a pane.
 pub fn head() -> Div {
     div().flex_none().h(px(BAR)).pl(px(16.)).pr(px(8.)).flex().items_center().gap(px(2.))
+}
+
+/// One tab at the top of a pane. Its cross only shows under the mouse.
+pub fn tab<N: Into<SharedString>, C: Fn(&ClickEvent, &mut Window, &mut App) + 'static>(kind: &'static str, i: usize, name: N, on: bool, k: &Ink, close: C) -> impl Acts + use<N, C> {
+    let (hover, ink) = (k.fill, k.ink);
+    let group = SharedString::from(format!("{kind}-{i}"));
+    div()
+        .id((kind, i))
+        .test_support()
+        .group(group.clone())
+        .flex_1()
+        .min_w_0()
+        .max_w(px(190.))
+        .h(px(28.))
+        .pl(px(11.))
+        .pr(px(5.))
+        .flex()
+        .items_center()
+        .gap(px(4.))
+        .rounded(px(9.))
+        .text_size(px(12.5))
+        .cursor_pointer()
+        .map(|d| if on { d.bg(k.fill_strong).text_color(k.ink) } else { d.text_color(k.dim).hover(move |s| s.bg(hover)) })
+        .child(div().flex_1().min_w_0().child(fading(name.into())))
+        .child(
+            div()
+                .id(SharedString::from(format!("{kind}-close-{i}")))
+                .test_support()
+                .flex_none()
+                .size(px(18.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(5.))
+                .invisible()
+                .group_hover(group, |s| s.visible())
+                .hover(move |s| s.bg(ink.opacity(0.12)))
+                .child(icon("x", 11., k.dim))
+                .on_click(close),
+        )
 }

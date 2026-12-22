@@ -493,6 +493,7 @@ fn keys(k: &Ink) -> AnyElement {
                 ("⌘F", tr("Find in the conversation", "Chercher dans la conversation")),
                 ("⇧⌘F", tr("Files", "Fichiers")),
                 ("⌘D", tr("Changes", "Changements")),
+                ("⇧⌘T", tr("Terminal", "Terminal")),
                 ("⇧⌘B", tr("Browser and servers", "Navigateur et serveurs")),
                 ("⌘T ⌘W", tr("New tab, close the tab", "Nouvel onglet, fermer l'onglet")),
                 ("⇧⌘S", tr("iOS simulator", "Simulateur iOS")),

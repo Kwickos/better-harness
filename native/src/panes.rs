@@ -8,7 +8,7 @@ use crate::engine::servers::ServerInfo;
 use crate::ink::Ink;
 use crate::settings::blank;
 use crate::motion::chevron;
-use crate::side::{Side, head};
+use crate::side::{Side, head, tab};
 use crate::view::{Cx, MONO, Weight, button, fading, hint, icon, tool};
 use crate::under::{self, Slot};
 use crate::web::{self, Web};
@@ -158,6 +158,9 @@ impl Shell {
     pub fn follow_folder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.side == Some(Side::Files) {
             return self.list_files(cx);
+        }
+        if self.side == Some(Side::Terminal) {
+            return self.wake_term(window, cx);
         }
         if self.side != Some(Side::Browser) {
             return;
@@ -515,48 +518,13 @@ impl Shell {
 
     /// The pages open, at the very top; a new one and the way out at the end.
     fn tab_row(&self, p: &Pane, k: &Ink, cx: &mut Cx) -> AnyElement {
-        let (hover, ink) = (k.fill, k.ink);
         let tabs: Vec<_> = p.tabs.iter().enumerate().map(|(i, t)| {
-            let (id, on) = (t.id, i == p.at);
-            let group = SharedString::from(format!("tab-{id}"));
-            div()
-                .id(("tab", i))
-                .test_support()
-                .group(group.clone())
-                .flex_1()
-                .min_w_0()
-                .max_w(px(190.))
-                .h(px(28.))
-                .pl(px(11.))
-                .pr(px(5.))
-                .flex()
-                .items_center()
-                .gap(px(4.))
-                .rounded(px(9.))
-                .text_size(px(12.5))
-                .cursor_pointer()
-                .map(|d| if on { d.bg(k.fill_strong).text_color(k.ink) } else { d.text_color(k.dim).hover(move |s| s.bg(hover)) })
-                .child(div().flex_1().min_w_0().child(fading(t.name())))
-                .child(
-                    div()
-                        .id(("tab-close", i))
-                        .test_support()
-                        .flex_none()
-                        .size(px(18.))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .rounded(px(5.))
-                        .invisible()
-                        .group_hover(group, |s| s.visible())
-                        .hover(move |s| s.bg(ink.opacity(0.12)))
-                        .child(icon("x", 11., k.dim))
-                        .on_click(cx.listener(move |s, _, w, cx| {
-                            cx.stop_propagation();
-                            s.close_tab(Some(id), w, cx);
-                        })),
-                )
-                .on_click(cx.listener(move |s, _, w, cx| s.show_tab(id, w, cx)))
+            let id = t.id;
+            let close = cx.listener(move |s: &mut Shell, _: &ClickEvent, w, cx| {
+                cx.stop_propagation();
+                s.close_tab(Some(id), w, cx);
+            });
+            tab("tab", i, t.name(), i == p.at, k, close).on_click(cx.listener(move |s, _, w, cx| s.show_tab(id, w, cx)))
         }).collect();
         head()
             .pl(px(8.))

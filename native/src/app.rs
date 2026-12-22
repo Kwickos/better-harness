@@ -238,6 +238,8 @@ pub struct Shell {
     pub sheet_width: f32,
     /// The browser and servers of each folder.
     pub panes: HashMap<String, Pane>,
+    /// The terminals of each folder.
+    pub terms: HashMap<String, crate::term::Terms>,
     /// Conversations whose user closed the browser while Claude used it: it stays closed.
     pub hands_off: HashSet<String>,
     /// Shows the files the window can't draw: PDF, video, HTML.
@@ -459,6 +461,17 @@ impl Shell {
             }),
             // Before the field's own bindings: the arrows walk the list, Escape goes back.
             cx.intercept_keystrokes(move |ev, window, cx| {
+                // A terminal has it: all it doesn't know with ⌘ is a shortcut, the rest is typed.
+                let typing = me.read_with(cx, |s, cx| s.typing_in(window, cx)).ok().flatten();
+                if let Some(console) = typing {
+                    let asked = me.update(cx, |s, _| s.perm_mut().is_some()).unwrap_or(false);
+                    if console.update(cx, |c, cx| c.key(&ev.keystroke, asked, cx)) {
+                        return cx.stop_propagation();
+                    }
+                    if !ev.keystroke.modifiers.platform {
+                        return;
+                    }
+                }
                 // A page has the keyboard: it only leaves the shortcuts.
                 let away = me.read_with(cx, |s, cx| s.page_has_keys(window, cx)).unwrap_or(false);
                 if away && !ev.keystroke.modifiers.platform {
@@ -525,6 +538,7 @@ impl Shell {
             crowded: false,
             sheet_width: 900.,
             panes: HashMap::new(),
+            terms: HashMap::new(),
             hands_off: HashSet::new(),
             local: Rc::default(),
             local_url: String::new(),
@@ -1512,6 +1526,9 @@ impl Shell {
             (true, true, "m") => self.open_menu("mode", self.mode_items(false), cx),
             (true, false, "t") if self.side == Some(Side::Browser) && self.settings.is_none() => self.new_tab(window, cx),
             (true, false, "w") if self.side == Some(Side::Browser) && self.settings.is_none() => self.close_tab(None, window, cx),
+            (true, false, "t") if self.side == Some(Side::Terminal) && self.settings.is_none() => self.new_term(window, cx),
+            (true, false, "w") if self.side == Some(Side::Terminal) && self.settings.is_none() => self.close_term(window, cx),
+            (true, true, "t") => self.toggle_side(Side::Terminal, window, cx),
             (true, true, "b") => self.toggle_side(Side::Browser, window, cx),
             (true, true, "f") => self.toggle_side(Side::Files, window, cx),
             (true, true, "s") => self.toggle_side(Side::Phone, window, cx),
