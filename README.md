@@ -23,7 +23,7 @@ npm install
 npm run app
 ```
 
-`npm run app` starts the app in development mode. To build `Better Harness.app` (in `src-tauri/target/release/bundle/macos/`):
+`npm run app` starts the app in development mode. To build the universal `Better Harness.app` (in `native/target/bundle/`):
 
 ```bash
 npm run bundle
@@ -36,11 +36,11 @@ To test without using quota, set **Settings → claude binary path** to `scripts
 - **Protocol log.** Start the app with the `BH_PROTOCOL_LOG` variable. Every line exchanged with the CLI is written to it, timestamped (`→` sent, `←` received).
 
   ```bash
-  open --env BH_PROTOCOL_LOG=/tmp/bh-protocol.log "src-tauri/target/release/bundle/macos/Better Harness.app"
+  open --env BH_PROTOCOL_LOG=/tmp/bh-protocol.log "native/target/bundle/Better Harness.app"
   ```
 
 - **Silent CLI.** If the CLI doesn't respond within 20 s of starting, a notice shows the end of its stderr.
-- **macOS access prompts.** macOS asks for permission the first time the app accesses a protected folder (Documents, Desktop…). With an ad hoc signature, the prompt comes back **after every rebuild**. Until it is answered, the CLI waits. To avoid repeated prompts, sign the app with a stable certificate (`bundle.macOS.signingIdentity` in `tauri.conf.json`).
+- **macOS access prompts.** macOS asks for permission the first time the app accesses a protected folder (Documents, Desktop…). With an ad hoc signature, the prompt comes back **after every rebuild**. Until it is answered, the CLI waits. Only a stable certificate avoids it, and the release has none yet.
 
 ## Install
 
@@ -54,11 +54,11 @@ xattr -dr com.apple.quarantine "/Applications/Better Harness.app"
 
 ## Updates
 
-The app checks for a new version 20 s after launch, then every 6 hours. It reads `latest.json` from the latest release of this repository. A new version downloads in the background and its signature is verified. Then an **Update** button appears at the bottom of the sidebar. If you don't click it, the update installs when the app quits. **Settings → About** also lets you check by hand.
+The app checks for a new version 20 s after launch, then every 6 hours. It reads `latest.json` from the latest release of this repository. A new version downloads in the background and its signature is verified. Then **Restart to update** appears at the bottom of the sidebar. If you don't click it, the update installs when the app quits. **Settings → Conversations → Better Harness** also lets you check by hand.
 
-The **Update channel** setting in the same place picks what you receive. **Stable** (default) reads the latest release. **Beta** takes the newest release, beta or stable, through the GitHub API. Going back to stable keeps the installed beta until a higher stable version comes out: updates never go back.
+**Try betas**, in the same place, picks what you receive. Off (default), the app reads the latest release. On, it takes the newest release, beta or stable, through the GitHub API. Going back to stable keeps the installed beta until a higher stable version comes out: updates never go back.
 
-The `claude` CLI is kept up to date too: 40 s after launch, then every 6 hours, the app runs `claude update`, which updates it the way it was installed and on its update channel. Running conversations keep their version until their next start. **Settings → General → Update automatically** turns this off, and **Settings → About** runs it by hand.
+The `claude` CLI is kept up to date too: 40 s after launch, then every 6 hours, the app runs `claude update`, which updates it the way it was installed and on its update channel. Running conversations keep their version until their next start. **Settings → Conversations → Claude Code** turns this off, or runs it by hand.
 
 ### Publish a version
 
@@ -72,8 +72,8 @@ A beta is written `0.3.0-beta.1`: it is published as a pre-release, offered only
 
 The script stops if gh, git or the remote aren't Kwickos, if there are uncommitted changes, or if the GitHub protections have changed. Then, in order:
 
-1. it bumps the version in `package.json`, `Cargo.toml` and `tauri.conf.json`, on a `release/v<version>` branch;
-2. it builds the universal app;
+1. it bumps the version in `package.json`, both `Cargo.toml` and `tauri.conf.json`, on a `release/v<version>` branch;
+2. it builds the universal native app (`native/`, through `scripts/bundle.mjs`);
 3. it checks that each binary runs on macOS 13;
 4. it signs the update package with `~/.tauri/better-harness.key` (password in the Keychain, item "better-harness updater key");
 5. it opens the `release: v<version>` PR, waits for CI, then squash-merges it;
@@ -82,7 +82,11 @@ The script stops if gh, git or the remote aren't Kwickos, if there are uncommitt
 
 **Back up the key and its password.** Without them, installed apps can no longer update.
 
+`npm run bundle -- --package` makes the same files in `release/` without touching git or GitHub.
+
 Branches, PRs, CI and GitHub protections: see [CONTRIBUTING.md](CONTRIBUTING.md).
+
+The app lives in `native/`: Rust, drawn on the GPU by GPUI. `src/` and `src-tauri/` are the web version, published up to 0.3 and replaced in place by the native app when it updates. The sections below still describe the web version.
 
 ## What makes it light
 

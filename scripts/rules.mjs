@@ -46,7 +46,7 @@ export function isOfficialRemote(url) {
   return new RegExp(`^(https://([^@/]+@)?github\\.com/|git@github\\.com:|ssh://git@github\\.com/)${REPO}(\\.git)?/?$`).test(url ?? "");
 }
 
-export const VERSION_FILES = ["package.json", "package-lock.json", "src-tauri/Cargo.toml", "src-tauri/Cargo.lock", "src-tauri/tauri.conf.json"];
+export const VERSION_FILES = ["package.json", "package-lock.json", "src-tauri/Cargo.toml", "src-tauri/Cargo.lock", "src-tauri/tauri.conf.json", "native/Cargo.toml", "native/Cargo.lock"];
 
 // ------------------------------------------------------------ conventions
 
@@ -105,6 +105,8 @@ export function versions(read = (f) => readFileSync(f, "utf8")) {
     "src-tauri/Cargo.toml": /^version = "([^"]+)"/m.exec(read("src-tauri/Cargo.toml"))?.[1],
     "src-tauri/Cargo.lock": /name = "better-harness"\nversion = "([^"]+)"/.exec(read("src-tauri/Cargo.lock"))?.[1],
     "src-tauri/tauri.conf.json": JSON.parse(read("src-tauri/tauri.conf.json")).version,
+    "native/Cargo.toml": /^version = "([^"]+)"/m.exec(read("native/Cargo.toml"))?.[1],
+    "native/Cargo.lock": /name = "better-harness-native"\nversion = "([^"]+)"/.exec(read("native/Cargo.lock"))?.[1],
   };
 }
 

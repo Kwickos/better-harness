@@ -13,16 +13,11 @@
 // The private key stays on this Mac: ~/.tauri/better-harness.key, password in the Keychain.
 
 import { execFileSync, spawnSync } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
+import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { KEY, OUT, packageApp } from "./bundle.mjs";
 import { verify as verifyProtections } from "./protections.mjs";
 import { EMAIL, MAIN, OWNER, REPO, VERSION, VERSION_FILES, compareVersions, hooksDir, isOfficialRemote, singleVersion } from "./rules.mjs";
-
-const KEY = join(homedir(), ".tauri", "better-harness.key");
-const KEYCHAIN = ["-a", "better-harness", "-s", "better-harness updater key"];
-const BUNDLE = "src-tauri/target/universal-apple-darwin/release/bundle";
-const OUT = "release";
 
 const run = (cmd, args, opts = {}) => String(execFileSync(cmd, args, { encoding: "utf8", stdio: ["ignore", "pipe", "inherit"], ...opts }) ?? "").trim();
 const attempt = (cmd, args) => spawnSync(cmd, args, { encoding: "utf8" });
@@ -90,50 +85,8 @@ if (dryRun) {
   process.exit(0);
 }
 
-// ------------------------------------------------------------ signed build and binary checks
-
-function build() {
-  step("Signed universal build (a few minutes)");
-  const env = {
-    ...process.env,
-    TAURI_SIGNING_PRIVATE_KEY: readFileSync(KEY, "utf8"),
-    TAURI_SIGNING_PRIVATE_KEY_PASSWORD: process.env.TAURI_SIGNING_PRIVATE_KEY_PASSWORD ?? run("security", ["find-generic-password", ...KEYCHAIN, "-w"]),
-    // The .dmg is made without driving the Finder (no permission prompt).
-    CI: "true",
-  };
-  try {
-    execFileSync("npx", ["tauri", "build", "--target", "universal-apple-darwin", "--bundles", "app,dmg", "--config", '{"bundle":{"createUpdaterArtifacts":true}}'], { stdio: "inherit", env });
-  } catch {
-    throw new Error("the build failed.");
-  }
-
-  step("Binary checks");
-  const exe = `${BUNDLE}/macos/Better Harness.app/Contents/MacOS/better-harness`;
-  for (const bin of [exe, `${BUNDLE}/macos/Better Harness.app/Contents/MacOS/sim-bridge`]) {
-    const archs = run("lipo", ["-archs", bin]);
-    const minos = [...run("vtool", ["-show-build", bin]).matchAll(/minos (\S+)/g)].map((m) => m[1]);
-    console.log(`${bin.split("/").pop()}: ${archs} · macOS ${[...new Set(minos)].join(", ")} minimum`);
-    if (!archs.includes("arm64") || !archs.includes("x86_64")) throw new Error(`${bin} is not universal.`);
-    const [majeur, mineur = 0] = minos.map((v) => v.split(".").map(Number)).sort((a, b) => b[0] - a[0] || (b[1] ?? 0) - (a[1] ?? 0))[0] ?? [];
-    if (majeur > 13 || (majeur === 13 && mineur > 0)) throw new Error(`${bin} requires macOS ${minos.join("/")}.`);
-  }
-
-  const base = `Better-Harness_${version}_universal`;
-  rmSync(OUT, { recursive: true, force: true });
-  mkdirSync(OUT);
-  const dmg = readdirSync(`${BUNDLE}/dmg`).find((f) => f.endsWith(".dmg") && f.includes(version));
-  if (!dmg) throw new Error("the .dmg was not found.");
-  copyFileSync(`${BUNDLE}/dmg/${dmg}`, `${OUT}/${base}.dmg`);
-  copyFileSync(`${BUNDLE}/macos/Better Harness.app.tar.gz`, `${OUT}/${base}.app.tar.gz`);
-  const signature = readFileSync(`${BUNDLE}/macos/Better Harness.app.tar.gz.sig`, "utf8").trim();
-  const url = `https://github.com/${REPO}/releases/download/${tag}/${base}.app.tar.gz`;
-  // The universal app serves both architectures.
-  const platform = { signature, url };
-  writeFileSync(
-    `${OUT}/latest.json`,
-    `${JSON.stringify({ version, notes: notes ?? "", pub_date: new Date().toISOString(), platforms: { "darwin-aarch64": platform, "darwin-x86_64": platform } }, null, 2)}\n`,
-  );
-}
+/** The native app, its .dmg, the signed update package and latest.json, in release/ (scripts/bundle.mjs). */
+const build = () => packageApp({ version, notes });
 
 // ------------------------------------------------------------ version
 
@@ -149,6 +102,8 @@ function bumpVersion() {
   edit("src-tauri/Cargo.toml", (s) => s.replace(/^version = "[^"]+"/m, `version = "${version}"`));
   edit("src-tauri/Cargo.lock", (s) => s.replace(/(name = "better-harness"\nversion = ")[^"]+/, `$1${version}`));
   edit("src-tauri/tauri.conf.json", (s) => s.replace(/("version":\s*")[^"]+/, `$1${version}`));
+  edit("native/Cargo.toml", (s) => s.replace(/^version = "[^"]+"/m, `version = "${version}"`));
+  edit("native/Cargo.lock", (s) => s.replace(/(name = "better-harness-native"\nversion = ")[^"]+/, `$1${version}`));
   if (singleVersion() !== version) throw new Error("the version was not written everywhere.");
 }
 
