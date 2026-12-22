@@ -18,6 +18,7 @@ mod panes;
 mod preview;
 mod settings;
 mod side;
+mod term;
 mod sim;
 mod usage;
 mod under;

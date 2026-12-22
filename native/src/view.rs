@@ -602,6 +602,7 @@ impl Shell {
         if self.settings.is_some() {
             return row;
         }
+        let running = self.term_busy(cx);
         let served = self.live.iter().any(|key| key.rsplit_once('#').is_some_and(|(cwd, _)| cwd == self.cwd()));
         let sides: Vec<_> = self
             .sides()
@@ -618,8 +619,8 @@ impl Shell {
                         cx.notify();
                     }))
                     .when(on, |d| d.bg(k.fill_strong))
-                    // A server of this project is up.
-                    .when(side == Side::Browser && served, |d| d.child(div().absolute().top(px(4.)).right(px(4.)).size(px(6.)).rounded_full().bg(k.added)))
+                    // A server of this project is up, or a command runs in a terminal out of sight.
+                    .when(side == Side::Browser && served || side == Side::Terminal && running && !on, |d| d.child(div().absolute().top(px(4.)).right(px(4.)).size(px(6.)).rounded_full().bg(k.added)))
                     .on_click(cx.listener(move |s, _, w, cx| s.toggle_side(side, w, cx)))
             })
             .collect();

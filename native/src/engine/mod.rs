@@ -24,6 +24,7 @@ pub mod servers;
 pub mod settings;
 pub mod simulator;
 pub mod simulator_tool;
+pub mod terminal;
 pub mod shellenv;
 pub mod updates;
 pub mod worktree;

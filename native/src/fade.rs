@@ -12,7 +12,10 @@ pub struct Fading {
 
 /// Size, weight and color come from the parent, like any text.
 pub fn fading(text: impl Into<SharedString>) -> Fading {
-    Fading { text: text.into() }
+    let text = text.into();
+    // A title taken from a message can span lines: here it is one.
+    let text = if text.contains(['\n', '\r']) { text.replace(['\n', '\r'], " ").into() } else { text };
+    Fading { text }
 }
 
 /// What is left of a line `width` wide `at` this distance from its start: 1 before the fade, 0 at the edge.
