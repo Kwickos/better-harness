@@ -23,7 +23,7 @@
    - `release/v…` est réservé à `npm run release`.
 2. **Commits signés `Kwickos <126871467+Kwickos@users.noreply.github.com>`**, sans trailer `Co-authored-by`. C'est l'adresse noreply du compte, celle que GitHub utilise pour les merges en squash : avec une autre adresse, chaque merge ajoute un `Co-authored-by`.
 3. **Une PR vers `main`** dont le titre suit `<type>: <description>` (ou `<type>(zone): …`), 72 caractères au maximum, sans point final. Ce titre devient le commit de `main`.
-4. **La CI doit passer** : `rules` (branche, titre, auteurs, version), `web` (`npm run build`) et `rust` (`cargo check`).
+4. **La CI doit passer** : `rules` (branche, titre, auteurs, version), `web` (`npm run build`) et `rust` (`cargo check` de `src-tauri` et `native`).
 5. **Merge en squash.** La branche est supprimée sur GitHub après le merge.
 
 La version ne change jamais dans une PR ordinaire : seul `npm run release` la monte.

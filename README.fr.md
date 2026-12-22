@@ -23,7 +23,7 @@ npm install
 npm run app
 ```
 
-`npm run app` lance l'app en mode développement. Pour produire `Better Harness.app` (dans `src-tauri/target/release/bundle/macos/`) :
+`npm run app` lance l'app en mode développement. Pour produire `Better Harness.app`, universelle (dans `native/target/bundle/`) :
 
 ```bash
 npm run bundle
@@ -36,11 +36,11 @@ Pour tester sans consommer de quota, mets ce chemin dans **Réglages → Chemin 
 - **Journal du protocole.** Lance l'app avec la variable `BH_PROTOCOL_LOG`. Chaque ligne échangée avec le CLI y est écrite, horodatée (`→` envoyé, `←` reçu).
 
   ```bash
-  open --env BH_PROTOCOL_LOG=/tmp/bh-protocol.log "src-tauri/target/release/bundle/macos/Better Harness.app"
+  open --env BH_PROTOCOL_LOG=/tmp/bh-protocol.log "native/target/bundle/Better Harness.app"
   ```
 
 - **CLI muet.** Si le CLI ne répond pas dans les 20 s après son lancement, une notice s'affiche avec la fin de son stderr.
-- **Demandes d'accès macOS.** macOS demande l'autorisation la première fois que l'app accède à un dossier protégé (Documents, Bureau…). Avec une signature ad hoc, la demande revient **après chaque rebuild**. Tant que la demande n'a pas reçu de réponse, le CLI attend. Pour éviter ces demandes répétées, signe l'app avec un certificat stable (`bundle.macOS.signingIdentity` dans `tauri.conf.json`).
+- **Demandes d'accès macOS.** macOS demande l'autorisation la première fois que l'app accède à un dossier protégé (Documents, Bureau…). Avec une signature ad hoc, la demande revient **après chaque rebuild**. Tant que la demande n'a pas reçu de réponse, le CLI attend. Seul un certificat stable l'évite, et la release n'en a pas encore.
 
 ## Installer
 
@@ -54,11 +54,11 @@ xattr -dr com.apple.quarantine "/Applications/Better Harness.app"
 
 ## Mises à jour
 
-L'app cherche une nouvelle version 20 s après son lancement, puis toutes les 6 heures. Elle lit `latest.json` dans la dernière release de ce dépôt. Une version trouvée se télécharge en arrière-plan et sa signature est vérifiée. Ensuite, un bouton **Mettre à jour** apparaît en bas de la barre latérale. Si tu ne cliques pas, elle s'installe à la fermeture de l'app. **Réglages → À propos** permet aussi de lancer la recherche à la main.
+L'app cherche une nouvelle version 20 s après son lancement, puis toutes les 6 heures. Elle lit `latest.json` dans la dernière release de ce dépôt. Une version trouvée se télécharge en arrière-plan et sa signature est vérifiée. Ensuite, **Redémarrer pour mettre à jour** apparaît en bas de la barre latérale. Si tu ne cliques pas, elle s'installe à la fermeture de l'app. **Réglages → Conversations → Better Harness** permet aussi de lancer la recherche à la main.
 
-Au même endroit, le réglage **Canal de mise à jour** choisit ce que tu reçois. **Stable** (par défaut) lit la dernière release. **Bêta** prend la release la plus récente, bêta ou stable, via l'API GitHub. Revenir en stable garde la bêta installée jusqu'à une version stable plus haute : une mise à jour ne revient jamais en arrière.
+Au même endroit, **Essayer les bêtas** choisit ce que tu reçois. Désactivé (par défaut), l'app lit la dernière release. Activé, elle prend la release la plus récente, bêta ou stable, via l'API GitHub. Revenir en stable garde la bêta installée jusqu'à une version stable plus haute : une mise à jour ne revient jamais en arrière.
 
-Le CLI `claude` est lui aussi tenu à jour : 40 s après le lancement, puis toutes les 6 heures, l'app lance `claude update`, qui le met à jour selon sa méthode d'installation et son canal de mises à jour. Les conversations en cours gardent leur version jusqu'à leur prochain démarrage. **Réglages → Général → Mise à jour automatique** le désactive, et **Réglages → À propos** le lance à la main.
+Le CLI `claude` est lui aussi tenu à jour : 40 s après le lancement, puis toutes les 6 heures, l'app lance `claude update`, qui le met à jour selon sa méthode d'installation et son canal de mises à jour. Les conversations en cours gardent leur version jusqu'à leur prochain démarrage. **Réglages → Conversations → Claude Code** le désactive, ou le lance à la main.
 
 ### Publier une version
 
@@ -72,8 +72,8 @@ Une bêta s'écrit `0.3.0-beta.1` : elle est publiée en pré-release, proposée
 
 Le script s'arrête si gh, git ou le remote ne sont pas Kwickos, si des modifications ne sont pas commitées, ou si les protections GitHub ont changé. Il fait ensuite, dans l'ordre :
 
-1. il monte la version dans `package.json`, `Cargo.toml` et `tauri.conf.json`, sur une branche `release/v<version>` ;
-2. il construit l'app universelle ;
+1. il monte la version dans `package.json`, les deux `Cargo.toml` et `tauri.conf.json`, sur une branche `release/v<version>` ;
+2. il construit l'app native universelle (`native/`, par `scripts/bundle.mjs`) ;
 3. il vérifie que chaque binaire démarre sur macOS 13 ;
 4. il signe le paquet de mise à jour avec `~/.tauri/better-harness.key` (mot de passe dans le Trousseau, élément « better-harness updater key ») ;
 5. il ouvre la PR `release: v<version>`, attend la CI, puis la merge en squash ;
@@ -82,7 +82,11 @@ Le script s'arrête si gh, git ou le remote ne sont pas Kwickos, si des modifica
 
 **Sauvegarde la clé et son mot de passe.** Sans eux, les apps déjà installées ne pourront plus se mettre à jour.
 
+`npm run bundle -- --package` produit les mêmes fichiers dans `release/` sans toucher à git ni à GitHub.
+
 Branches, PR, CI et protections GitHub : voir [CONTRIBUTING.fr.md](CONTRIBUTING.fr.md).
+
+L'app est dans `native/` : du Rust, dessiné sur le GPU par GPUI. `src/` et `src-tauri/` sont la version web, publiée jusqu'à la 0.3 et remplacée sur place par l'app native quand elle se met à jour. Les sections ci-dessous décrivent encore la version web.
 
 ## Ce qui le rend léger
 
