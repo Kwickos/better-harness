@@ -1,0 +1,4 @@
+# The app must start on macOS 13 (Ventura): Rust and C dependencies are compiled for it,
+# even when the machine that builds is newer.
+[env]
+MACOSX_DEPLOYMENT_TARGET = "13.0"
