@@ -14,6 +14,7 @@ mod icons;
 mod ink;
 mod motion;
 mod pages;
+mod pal;
 mod panes;
 mod preview;
 mod settings;

@@ -7,6 +7,7 @@ use crate::engine::i18n::tr;
 use crate::files::linked;
 use crate::ink::{Ink, ink};
 use crate::motion::{chevron, enter, enter_if, slide};
+use crate::pal::behind;
 use crate::side::{Side, head};
 pub use crate::fade::fading;
 use gpui_kit::component::input::Textarea;
@@ -163,6 +164,7 @@ impl Render for Shell {
         let wide = ((all - beside) * self.prefs.side).round().min(all - beside - SHEET_MIN);
         self.sheet_width = all - beside - if side.is_some() { wide } else { 0. };
         let wide = px(wide);
+        self.tend_pal(window, cx);
         COVERED.set(self.busy());
         let body = match self.page.clone() {
             _ if self.settings.is_some() => self.settings_view(self.settings.unwrap(), &k, cx).into_any_element(),
@@ -657,7 +659,7 @@ impl Shell {
                 column()
                     .max_w(px(688.))
                     .child(div().pb(px(22.)).text_center().text_size(px(25.)).line_height(relative(1.25)).font_weight(FontWeight::MEDIUM).child(if self.loose(&self.choice.cwd) { tr("What's on your mind?", "On parle de quoi ?") } else { tr("What are we building?", "On construit quoi ?") }))
-                    .child(self.field(k, cx)),
+                    .child(div().relative().child(self.field(k, cx)).children(self.pal_view(cx))),
             )
             .when(!recent.is_empty(), |d| {
                 d.child(column().max_w(px(688.)).pt(px(26.)).child(div().px(px(12.)).pb(px(6.)).text_size(px(12.)).text_color(k.faint).child(tr("Pick up where you left off", "Reprendre"))).children(recent.into_iter().enumerate().map(|(i, e)| {
@@ -692,7 +694,7 @@ impl Shell {
         let k = *k;
         // The list lays its items out itself: the column needs a parent to be centered in.
         let rows = list(c.list.clone(), cx.processor(move |this: &mut Shell, ix: usize, _, cx| div().w_full().child(this.row(&key, ix, &k, cx)).into_any_element())).size_full();
-        let behind = !c.list.is_following_tail() && c.list.is_scrolled_to_end() == Some(false);
+        let behind = behind(c);
         let find = self.find_view(&k, cx);
         let rail = self.rail(c, &k, cx);
         let fade = |angle: f32| div().absolute().left_0().right_0().h(px(20.)).bg(linear_gradient(angle, linear_color_stop(k.panel, 0.), linear_color_stop(k.panel.opacity(0.), 1.)));
@@ -715,7 +717,12 @@ impl Shell {
                         }))), "to-end-in", 8.)),
                 )
             }).children(rail).children(find))
-            .child(column().flex_none().pb(px(16.)).child(match c.perms.first() { None => self.field(&k, cx), Some(p) => enter(div().child(self.request(sid, &k, cx)), SharedString::from(format!("ask-{}", p.id)), 14.) }))
+            .child(column().flex_none().pb(px(16.)).child(
+                div()
+                    .relative()
+                    .child(match c.perms.first() { None => self.field(&k, cx), Some(p) => enter(div().child(self.request(sid, &k, cx)), SharedString::from(format!("ask-{}", p.id)), 14.) })
+                    .children(self.pal_view(cx)),
+            ))
             .into_any_element()
     }
 
@@ -728,10 +735,10 @@ impl Shell {
 
     fn row_body(&mut self, sid: &SharedString, ix: usize, k: &Ink, cx: &mut Cx) -> AnyElement {
         let size = px(self.prefs.text);
-        let beat = self.beat;
+        let (beat, room) = (self.beat, self.pal_room());
         let Some(c) = self.convos.get(sid.as_ref()) else { return div().into_any_element() };
         let id = |what: &str| SharedString::from(format!("{sid}-{ix}-{what}"));
-        let Some(row) = c.rows.get(ix) else { return tail(c, sid, size, beat, k, cx).into_any_element() };
+        let Some(row) = c.rows.get(ix) else { return tail(c, sid, size, beat, room, k, cx).into_any_element() };
         match row {
             Row::User(text) => column()
                 .pt(px(if ix == 0 { 24. } else { 30. }))
@@ -1556,8 +1563,9 @@ fn line_numbers(lines: &[SharedString]) -> Vec<u32> {
         .collect()
 }
 
-fn tail(c: &Convo, sid: &SharedString, size: Pixels, beat: usize, k: &Ink, cx: &mut Cx) -> Div {
-    let Some(_) = c.started else { return div().h(px(28.)) };
+/// `room`: left free under the text, where the character sits.
+fn tail(c: &Convo, sid: &SharedString, size: Pixels, beat: usize, room: f32, k: &Ink, cx: &mut Cx) -> Div {
+    let Some(_) = c.started else { return div().h(px(room)) };
     let writing = !c.live.is_empty() && !c.thinking;
     let doing = match () {
         _ if !c.perms.is_empty() => tr("Waiting for you", "Claude t'attend"),
@@ -1567,7 +1575,8 @@ fn tail(c: &Convo, sid: &SharedString, size: Pixels, beat: usize, k: &Ink, cx: &
     };
     column()
         .pt(px(7.))
-        .pb(px(28.))
+        // What it is doing is written beside the character.
+        .pb(px(room - 26.))
         .when(writing, |d| d.child(div().pb(px(12.)).text_size(size).line_height(relative(1.62)).text_color(k.soft).child(TextView::markdown(SharedString::from(format!("{sid}-live")), c.live.clone()))))
         .child(
             div()

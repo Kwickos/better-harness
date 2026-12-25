@@ -61,7 +61,6 @@ pub struct Perm {
 pub struct Agent {
     pub id: String,
     pub mission: String,
-    pub model: String,
     /// What it did, the last one being what it does.
     pub steps: Vec<Step>,
     pub done: Option<bool>,
@@ -356,8 +355,7 @@ impl Convo {
                 let past = self.past;
                 let Some(step) = Step::new(tool) else { return };
                 if !past && matches!(step.name.as_str(), "Task" | "Agent") {
-                    let v: serde_json::Value = serde_json::from_str(&step.input).unwrap_or_default();
-                    self.agents.push(Agent { id: step.id.clone(), mission: step.summary.clone(), model: v["model"].as_str().unwrap_or("").into(), steps: vec![], done: None, started: Instant::now() });
+                    self.agents.push(Agent { id: step.id.clone(), mission: step.summary.clone(), steps: vec![], done: None, started: Instant::now() });
                 }
                 if !past {
                     self.moved = Some(Instant::now());

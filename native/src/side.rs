@@ -138,7 +138,7 @@ impl Shell {
             Side::Browser => self.follow_folder(window, cx),
             Side::Phone => self.refresh_devices(cx),
             Side::Pages => self.first_page(cx),
-            Side::Agents => self.animate_world(cx),
+            Side::Agents => {}
         }
         cx.notify();
     }
