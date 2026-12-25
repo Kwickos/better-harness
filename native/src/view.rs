@@ -8,6 +8,7 @@ use crate::files::linked;
 use crate::ink::{Ink, ink};
 use crate::motion::{chevron, enter, enter_if, slide};
 use crate::pal::behind;
+use crate::pictures::picture;
 use crate::side::{Side, head};
 pub use crate::fade::fading;
 use gpui_kit::component::input::Textarea;
@@ -801,7 +802,7 @@ impl Shell {
                                 .flex_none()
                                 .cursor_pointer()
                                 .active(|s| s.opacity(0.7))
-                                .child(img(std::path::PathBuf::from(&paths[at].path)).w(px(w)).h(px(h)).rounded(px(10.)).border_1().border_color(k.line).hover(move |s| s.border_color(edge)))
+                                .child(picture(&paths[at].path, Some((w, h))).w(px(w)).h(px(h)).rounded(px(10.)).border_1().border_color(k.line).hover(move |s| s.border_color(edge)))
                                 .on_click(cx.listener(move |s, _, _, cx| s.preview(paths.clone(), at, cx)))
                         }))
                     }))
@@ -1143,7 +1144,7 @@ impl Shell {
         div().flex().flex_wrap().gap(px(6.)).px(px(12.)).pb(px(6.)).children(files.iter().enumerate().map(|(i, f)| {
             let name = f.trim_end_matches('/').rsplit('/').next().unwrap_or(f).to_string();
             let end = name.rsplit('.').next().unwrap_or("").to_lowercase();
-            let picture = ["png", "jpg", "jpeg", "gif", "webp", "heic", "tiff", "bmp"].contains(&end.as_str());
+            let pictured = ["png", "jpg", "jpeg", "gif", "webp", "heic", "tiff", "bmp"].contains(&end.as_str());
             div()
                 .h(px(34.))
                 .pl(px(5.))
@@ -1154,9 +1155,9 @@ impl Shell {
                 .rounded(px(9.))
                 .bg(k.fill)
                 .text_size(px(12.))
-                .child(if picture {
+                .child(if pictured {
                     let path = f.clone();
-                    div().id(("attached", i)).cursor_pointer().child(img(std::path::PathBuf::from(f)).size(px(24.)).rounded(px(5.)).object_fit(ObjectFit::Cover)).on_click(cx.listener(move |s, _, _, cx| s.preview_file(path.clone(), cx))).into_any_element()
+                    div().id(("attached", i)).cursor_pointer().child(picture(f, Some((24., 24.))).size(px(24.)).rounded(px(5.)).object_fit(ObjectFit::Cover)).on_click(cx.listener(move |s, _, _, cx| s.preview_file(path.clone(), cx))).into_any_element()
                 } else { div().px(px(4.)).child(icon(if f.ends_with('/') { "folder" } else { "file" }, 15., k.dim)).into_any_element() })
                 .child(div().max_w(px(180.)).child(fading(name)))
                 .child(tool(SharedString::from(format!("detach-{i}")), "x", k).size(px(22.)).on_click(cx.listener(move |s, _, _, cx| {
