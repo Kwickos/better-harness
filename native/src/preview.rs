@@ -5,6 +5,7 @@ use crate::engine::files_tool::{self, Attachment};
 use crate::engine::rt;
 use crate::engine::i18n::tr;
 use crate::motion::enter;
+use crate::pictures::picture;
 use crate::view::{Cx, hint, icon};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
@@ -94,14 +95,12 @@ impl Shell {
         };
         let known = file.width.zip(file.height).map(|(w, h)| (w as f32, h as f32));
         let fits = known.map(|(w, h)| (room_w / w).min(room_h / h).min(1.));
-        let picture = img(std::path::PathBuf::from(&path)).rounded(px(8.));
-        let picture = match (known, fits) {
-            (Some((w, h)), Some(s)) => {
-                let s = if p.full { 1. } else { s };
-                picture.w(px(w * s)).h(px(h * s))
-            }
-            _ => picture.w(px(room_w)).h(px(room_h)).object_fit(ObjectFit::Contain),
+        let (w, h) = match (known, fits) {
+            (Some(own), Some(_)) if p.full => own,
+            (Some((w, h)), Some(s)) => (w * s, h * s),
+            _ => (room_w, room_h),
         };
+        let picture = picture(&path, Some((w, h))).rounded(px(8.)).w(px(w)).h(px(h));
         let zooms = fits.is_some_and(|s| s < 1.);
         let picture = div()
             .id("preview-picture")

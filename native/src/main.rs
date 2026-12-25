@@ -16,6 +16,7 @@ mod motion;
 mod pages;
 mod pal;
 mod panes;
+mod pictures;
 mod preview;
 mod settings;
 mod side;

@@ -8,6 +8,7 @@ use crate::engine::i18n::tr;
 use crate::engine::{files_tool, rt};
 use crate::ink::Ink;
 use crate::motion::{chevron, enter};
+use crate::pictures::picture;
 use crate::side::{Side, head};
 use crate::view::{Cx, MONO, Weight, button, fading, hint, icon, tool};
 use gpui_kit::component::input::{Editor, EditorState, InputEvent, Textarea};
@@ -429,7 +430,6 @@ impl Shell {
 
     fn file_body(&self, f: &FileView, k: &Ink, cx: &mut Cx) -> AnyElement {
         let d = &self.doc;
-        let path = PathBuf::from(&f.path);
         if d.in_web() {
             return self.local_view(k);
         }
@@ -441,7 +441,7 @@ impl Shell {
             return div().id("file-edit").test_support().flex_1().min_h_0().py(px(6.)).font_family(MONO).child(Editor::new(e).appearance(false).bordered(false).readonly(f.readonly).h(relative(1.)).text_size(px(12.)).line_height(px(19.))).into_any_element();
         }
         if f.kind == "image" {
-            return div().flex_1().min_h_0().p(px(20.)).flex().items_center().justify_center().child(img(path).max_w_full().max_h_full().object_fit(ObjectFit::ScaleDown).rounded(px(8.))).into_any_element();
+            return div().flex_1().min_h_0().p(px(20.)).flex().items_center().justify_center().child(picture(&f.path, None).max_w_full().max_h_full().object_fit(ObjectFit::ScaleDown).rounded(px(8.))).into_any_element();
         }
         div()
             .flex_1()
