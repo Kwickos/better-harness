@@ -7,9 +7,9 @@ use crate::engine::hub::{CreateOpts, Hub, NewWorktree};
 use crate::engine::i18n::tr;
 use crate::engine::servers::Servers;
 use crate::engine::{chats, git, rt, shellenv};
-use crate::agents::World;
 use crate::files::Doc;
 use crate::find::Find;
+use crate::pal::Pal;
 use crate::pages::Gallery;
 use crate::panes::Pane;
 use crate::preview::Preview;
@@ -249,7 +249,7 @@ pub struct Shell {
     pub doc_search: Entity<TextareaState>,
     pub gallery: Gallery,
     pub sim: Sim,
-    pub world: World,
+    pub pal: Pal,
     pub find: Option<Find>,
     pub find_input: Entity<TextareaState>,
     /// What was just unfolded, for its entrance.
@@ -546,7 +546,7 @@ impl Shell {
             doc_search,
             gallery: Gallery::default(),
             sim,
-            world: World::default(),
+            pal: Pal::default(),
             find: None,
             find_input,
             unfolding: None,

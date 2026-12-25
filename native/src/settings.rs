@@ -302,7 +302,7 @@ impl Shell {
                     .child(row(tr("Conversation", "Conversation"), tr("Same, for the main panel", "Pareil, pour le panneau principal"), slide(&self.sliders.sheet, format!("{:.0} %", p.sheet * 100.)), k))
                     .child(row(tr("Blur", "Flou"), tr("From sharp to milky", "De net à laiteux"), slide(&self.sliders.blur, format!("{:.0}", p.blur)), k)),
             )
-            .child(div().pt(px(18.)).px(px(16.)).text_size(px(12.)).text_color(k.faint).child(tr("Icons: Solar by 480 Design. Creatures: Free Pets Pack by Frakassets. CC BY 4.0", "Icônes : Solar par 480 Design. Créatures : Free Pets Pack par Frakassets. CC BY 4.0")))
+            .child(div().pt(px(18.)).px(px(16.)).text_size(px(12.)).text_color(k.faint).child(tr("Icons: Solar by 480 Design. CC BY 4.0", "Icônes : Solar par 480 Design. CC BY 4.0")))
             .into_any_element()
     }
 

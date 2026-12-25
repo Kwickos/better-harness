@@ -38,6 +38,7 @@ native/src/
   term.rs       terminal: drawing, keys, mouse, tabs
   panes.rs      browser and servers
   agents.rs     agents at work
+  pal.rs        the character above the message field
   engine/       knows nothing of the interface, sends it events
     hub.rs        sessions, claude processes, permissions, suspension
     protocol.rs   the CLI's stream-json messages as events
@@ -45,7 +46,8 @@ native/src/
     terminal.rs   shell and screen (alacritty_terminal)
     worktree.rs   separate copies of a project
     updates.rs    updates of the app, signature included
-native/assets/  icons and creatures
+native/assets/  icons and characters
+art/characters/  the Blender scripts the characters are made with
 src-tauri/helper/  the bridge to the iOS simulator
 ```
 

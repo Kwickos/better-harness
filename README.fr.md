@@ -40,11 +40,11 @@ Better Harness ne remplace pas Claude Code : il le fait tourner. C'est le **CLI 
 </tr>
 <tr>
 <td width="50%"><img src="docs/readme/changes.webp" alt="La liste des fichiers changés et le diff de l'un d'eux"></td>
-<td width="50%"><img src="docs/readme/agents.webp" alt="Un renard en pixel art qui marche vers une boîte aux lettres la nuit, au-dessus de la liste des agents"></td>
+<td width="50%"><img src="docs/readme/characters.webp" alt="Un renard low poly tape sur son ordinateur, derrière le champ de message d'une conversation"></td>
 </tr>
 <tr>
 <td valign="top"><b>Tous les changements au même endroit</b><br>Les fichiers que Git voit changés, avec leur diff. Remets-en un comme avant en un clic : ta version va à la Corbeille.</td>
-<td valign="top"><b>Des agents à regarder travailler</b><br>Chaque Claude est une créature qui marche vers ce qu'elle fait. Un renard pour Opus, un chat pour Sonnet, un lapin pour Haiku.</td>
+<td valign="top"><b>Quelqu'un avec qui travailler</b><br>Un personnage se tient derrière le champ de message : il tape au clavier pendant que Claude travaille, fait signe quand c'est fini et se baisse pour te laisser lire. Un renard pour Opus, un chat pour Sonnet, un lapin pour Haiku.</td>
 </tr>
 </table>
 
@@ -103,6 +103,6 @@ La liste complète est dans **Réglages → Raccourcis**.
 
 ## Merci
 
-[GPUI](https://www.gpui.rs) dessine la fenêtre et [Alacritty](https://github.com/alacritty/alacritty) fait tourner le terminal. Les icônes viennent de [Solar](https://www.figma.com/community/file/1166831539721848736) par 480 Design et les créatures du [Free Pets Pack](https://frakassets.itch.io/free-pets-pack) par Frakassets, les deux sous licence [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+[GPUI](https://www.gpui.rs) dessine la fenêtre et [Alacritty](https://github.com/alacritty/alacritty) fait tourner le terminal. Les icônes viennent de [Solar](https://www.figma.com/community/file/1166831539721848736) par 480 Design, sous licence [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
 
 Better Harness est un projet indépendant, sans lien avec Anthropic. Claude est une marque d'Anthropic.

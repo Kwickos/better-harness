@@ -38,6 +38,7 @@ native/src/
   term.rs       terminal : dessin, touches, souris, onglets
   panes.rs      navigateur et serveurs
   agents.rs     agents au travail
+  pal.rs        le personnage au-dessus du champ de saisie
   engine/       ne sait rien de l'interface, lui envoie des événements
     hub.rs        sessions, processus claude, permissions, mise en veille
     protocol.rs   les messages stream-json du CLI en événements
@@ -45,7 +46,8 @@ native/src/
     terminal.rs   shell et écran (alacritty_terminal)
     worktree.rs   copies à part d'un projet
     updates.rs    mises à jour de l'app, signature comprise
-native/assets/  icônes et créatures
+native/assets/  icônes et personnages
+art/characters/  les scripts Blender qui fabriquent les personnages
 src-tauri/helper/  le pont vers le simulateur iOS
 ```
 

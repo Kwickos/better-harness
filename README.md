@@ -40,11 +40,11 @@ Better Harness doesn't replace Claude Code: it runs it. The **official `claude` 
 </tr>
 <tr>
 <td width="50%"><img src="docs/readme/changes.webp" alt="The list of changed files and the diff of one of them"></td>
-<td width="50%"><img src="docs/readme/agents.webp" alt="A pixel art fox walking to a mailbox at night, above the list of agents"></td>
+<td width="50%"><img src="docs/readme/characters.webp" alt="A low-poly fox typing on its laptop, behind the message field of a conversation"></td>
 </tr>
 <tr>
 <td valign="top"><b>Every change, in one place</b><br>The files Git sees as changed, with their diff. Put one back in a click: your version goes to the Trash.</td>
-<td valign="top"><b>Agents you can watch</b><br>Each Claude is a creature that walks to what it is doing. A fox for Opus, a cat for Sonnet, a rabbit for Haiku.</td>
+<td valign="top"><b>Someone to work with</b><br>A character sits behind the message field: it types while Claude works, waves when it is done, and ducks to let you read. A fox for Opus, a cat for Sonnet, a rabbit for Haiku.</td>
 </tr>
 </table>
 
@@ -103,6 +103,6 @@ The full list is in **Settings → Shortcuts**.
 
 ## Thanks
 
-[GPUI](https://www.gpui.rs) draws the window and [Alacritty](https://github.com/alacritty/alacritty) runs the terminal. Icons from [Solar](https://www.figma.com/community/file/1166831539721848736) by 480 Design and creatures from the [Free Pets Pack](https://frakassets.itch.io/free-pets-pack) by Frakassets, both under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+[GPUI](https://www.gpui.rs) draws the window and [Alacritty](https://github.com/alacritty/alacritty) runs the terminal. Icons from [Solar](https://www.figma.com/community/file/1166831539721848736) by 480 Design, under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
 
 Better Harness is an independent project, not affiliated with Anthropic. Claude is a trademark of Anthropic.
