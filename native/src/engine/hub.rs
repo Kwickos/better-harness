@@ -544,6 +544,8 @@ impl Hub {
             "stdio",
             "--permission-mode",
             &p.permission_mode,
+            // Turns nothing off by itself: without it, the CLI refuses to switch a running session to `bypassPermissions`.
+            "--allow-dangerously-skip-permissions",
         ]);
         if partial {
             cmd.arg("--include-partial-messages");
@@ -1153,6 +1155,11 @@ impl Hub {
     /// Control request whose answer is awaited (context, MCP status…).
     /// Returns `None` if no process runs for this session.
     pub async fn request(self: &Arc<Self>, sid: &str, request: Value) -> Result<Option<Value>, String> {
+        self.ask(sid, request).await?.transpose()
+    }
+
+    /// Same as `request`, but tells a refusal by the CLI (inner error) from a request left unanswered (outer error).
+    async fn ask(self: &Arc<Self>, sid: &str, request: Value) -> Result<Option<Result<Value, String>>, String> {
         let stdin = {
             let map = self.sessions.lock().unwrap();
             map.get(sid).and_then(|s| s.proc.as_ref().map(|p| p.stdin.clone()))
@@ -1166,8 +1173,7 @@ impl Hub {
             return Err(e);
         }
         match tokio::time::timeout(Duration::from_secs(10), rx).await {
-            Ok(Ok(Ok(v))) => Ok(Some(v)),
-            Ok(Ok(Err(e))) => Err(e),
+            Ok(Ok(answer)) => Ok(Some(answer)),
             _ => {
                 self.pending.lock().unwrap().remove(&id);
                 Err(tr("The CLI did not answer.", "Le CLI n'a pas répondu.").into())
@@ -1203,12 +1209,30 @@ impl Hub {
     }
 
     pub async fn set_permission_mode(self: &Arc<Self>, sid: &str, mode: String) -> Result<(), String> {
-        if let Some(s) = self.sessions.lock().unwrap().get_mut(sid) {
-            s.p.permission_mode = mode.clone();
-        }
+        let previous = match self.sessions.lock().unwrap().get_mut(sid) {
+            Some(s) => std::mem::replace(&mut s.p.permission_mode, mode.clone()),
+            None => return Ok(()),
+        };
         self.persist();
         self.emit_session(sid);
-        self.control(sid, json!({ "subtype": "set_permission_mode", "mode": mode })).await
+        let answer = self.ask(sid, json!({ "subtype": "set_permission_mode", "mode": mode })).await;
+        let error = match answer {
+            Ok(None | Some(Ok(_))) => return Ok(()),
+            Ok(Some(Err(e))) => {
+                // Refused: the CLI is still in the previous mode, so show that one (unless another was picked meanwhile).
+                if let Some(s) = self.sessions.lock().unwrap().get_mut(sid).filter(|s| s.p.permission_mode == mode) {
+                    s.p.permission_mode = previous;
+                }
+                self.persist();
+                self.emit_session(sid);
+                e
+            }
+            // Unanswered: the CLI may still apply it, and the next launch will.
+            Err(e) => e,
+        };
+        // Not tied to the conversation: there, an error ends the turn in progress.
+        self.notice(None, "error", tr(format!("Permission mode not changed: {error}"), format!("Mode d'autorisation non modifié : {error}")));
+        Err(error)
     }
 
     pub async fn set_model(self: &Arc<Self>, sid: &str, model: Option<String>) -> Result<(), String> {
@@ -1593,5 +1617,62 @@ async fn stop_process(p: Proc) {
             return;
         }
         kill_group(p.pid, sig);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Like the real CLI: `bypassPermissions` is refused unless the launch allowed it. `auto` is always refused.
+    const FAKE_CLAUDE: &str = r#"#!/bin/sh
+allowed=no
+for a in "$@"; do [ "$a" = --allow-dangerously-skip-permissions ] && allowed=yes; done
+while read -r line; do
+  id=$(printf '%s' "$line" | sed 's/.*"request_id":"\([^"]*\)".*/\1/')
+  refused=no
+  case "$line" in
+    *'"mode":"auto"'*) refused=yes ;;
+    *'"mode":"bypassPermissions"'*) [ $allowed = yes ] || refused=yes ;;
+  esac
+  if [ $refused = yes ]; then
+    printf '{"type":"control_response","response":{"subtype":"error","request_id":"%s","error":"not available"}}\n' "$id"
+  else
+    printf '{"type":"control_response","response":{"subtype":"success","request_id":"%s","response":{}}}\n' "$id"
+  fi
+done
+"#;
+
+    #[tokio::test]
+    async fn switches_the_mode_of_a_running_session_or_says_why_not() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("bh-hub-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let bin = dir.join("claude");
+        std::fs::write(&bin, FAKE_CLAUDE).unwrap();
+        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        let hub = Hub::new(dir.join("config"), dir.join("cache"));
+        hub.settings.lock().unwrap().claude_path = Some(bin.display().to_string());
+        let (tx, mut events) = tokio::sync::mpsc::unbounded_channel();
+        hub.set_channel(tx);
+        let opts = json!({ "cwd": dir, "permissionMode": "default" });
+        let sid = hub.create_session(serde_json::from_value(opts).unwrap()).await.unwrap().sid;
+        hub.ensure_live(&sid).await.unwrap();
+        let mode = || hub.list()[0].permission_mode.clone();
+
+        assert_eq!(hub.set_permission_mode(&sid, "bypassPermissions".into()).await, Ok(()));
+        assert_eq!(mode(), "bypassPermissions");
+
+        assert_eq!(hub.set_permission_mode(&sid, "auto".into()).await, Err("not available".into()));
+        assert_eq!(mode(), "bypassPermissions");
+        let mut said = false;
+        while let Ok(ev) = events.try_recv() {
+            said |= matches!(ev, UiEvent::Notice { sid: None, text, .. } if text.contains("not available"));
+        }
+        assert!(said);
+
+        hub.close(&sid);
+        let _ = std::fs::remove_dir_all(dir);
     }
 }
