@@ -235,7 +235,9 @@ impl Shell {
                 div().id("btw-asks").test_support().flex_1().min_h_0().overflow_y_scroll().track_scroll(&b.scroll).flex().flex_col().px(px(14.)).children(asks).into_any_element()
             })
             .child(field);
-        Some(div().absolute().top(px(8.)).bottom(px(12.)).right(px(16.)).max_h(px(460.)).flex().flex_col().child(enter(panel, "btw-in", -6.)).into_any_element())
+        let place = div().absolute().top(px(8.)).bottom(px(12.)).right(px(16.)).max_h(px(460.)).flex().flex_col().child(enter(panel, "btw-in", -6.));
+        // Drawn last: a tall panel reaches the character, which stays behind it.
+        Some(deferred(place).into_any_element())
     }
 }
 
