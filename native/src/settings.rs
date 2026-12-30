@@ -501,6 +501,7 @@ fn keys(k: &Ink) -> AnyElement {
                 ("⇧⌘I", tr("Model", "Modèle")),
                 ("⇧⌘E", tr("Effort", "Effort")),
                 ("⇧⌘M", tr("Permissions", "Autorisations")),
+                ("⌘;", tr("Side question", "Question en aparté")),
                 ("⌘.", tr("Stop Claude", "Arrêter Claude")),
             ],
         ),

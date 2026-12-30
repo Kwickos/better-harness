@@ -61,6 +61,7 @@ Better Harness doesn't replace Claude Code: it runs it. The **official `claude` 
 - **Worktrees.** Give a conversation its own copy of the project, on its own branch.
 - **Chats without a project**, for everything that isn't code.
 - **Write while Claude works.** Your message waits its turn.
+- **Ask on the side.** `⌘;` or `/btw`: Claude answers without stopping, and the conversation keeps nothing of it.
 - **`@` and `/`** to mention a file or call a skill. Drag files in, paste a screenshot.
 - **Usage at a glance.** One circle for the context and your limits.
 - **Only the MCP servers you need**, for a faster start.

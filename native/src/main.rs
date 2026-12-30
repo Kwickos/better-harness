@@ -2,6 +2,7 @@
 
 mod agents;
 mod app;
+mod btw;
 mod convo;
 mod demo;
 mod engine;

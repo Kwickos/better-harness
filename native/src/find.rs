@@ -45,6 +45,7 @@ impl Shell {
         if self.find.take().is_some() {
             self.input.update(cx, |i, cx| i.focus(window, cx));
         } else {
+            self.close_btw(window, cx);
             self.find = Some(Find::default());
             self.find_input.update(cx, |i, cx| {
                 i.set_value("", window, cx);

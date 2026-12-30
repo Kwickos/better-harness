@@ -697,6 +697,7 @@ impl Shell {
         let rows = list(c.list.clone(), cx.processor(move |this: &mut Shell, ix: usize, _, cx| div().w_full().child(this.row(&key, ix, &k, cx)).into_any_element())).size_full();
         let behind = behind(c);
         let find = self.find_view(&k, cx);
+        let btw = self.btw_view(sid, &k, cx);
         let rail = self.rail(c, &k, cx);
         let fade = |angle: f32| div().absolute().left_0().right_0().h(px(20.)).bg(linear_gradient(angle, linear_color_stop(k.panel, 0.), linear_color_stop(k.panel.opacity(0.), 1.)));
         div()
@@ -717,7 +718,7 @@ impl Shell {
                             cx.notify();
                         }))), "to-end-in", 8.)),
                 )
-            }).children(rail).children(find))
+            }).children(rail).children(find).children(btw))
             .child(column().flex_none().pb(px(16.)).child(
                 div()
                     .relative()
