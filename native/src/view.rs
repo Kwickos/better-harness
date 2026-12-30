@@ -223,14 +223,15 @@ impl Render for Shell {
                 d.child(deferred(div().absolute().inset_0().occlude().cursor(CursorStyle::ResizeLeftRight).child(listen.size_full())).with_priority(4))
             })
             .when_some(self.notice.clone(), |d, text| {
-                d.child(div().absolute().top(px(60.)).left_0().right_0().flex().justify_center().child(enter(
+                d.child(deferred(div().absolute().top(px(60.)).left_0().right_0().flex().justify_center().child(enter(
                     div().max_w(px(520.)).flex().items_center().gap(px(8.)).px(px(14.)).py(px(9.)).rounded(px(12.)).bg(k.card).border_1().border_color(k.line).shadow(lift(&k)).child(icon("circle-alert", 14., k.signal)).child(div().min_w_0().child(text)),
                     "notice",
                     -8.,
-                )))
+                ))).with_priority(1))
             })
             .children(self.preview_view(window, cx))
-            .when(self.picker.is_some(), |d| d.child(enter(div().absolute().inset_0().child(self.picker_view(&k, cx)), "picker-in", 0.)))
+            // Deferred like the side question, which would otherwise be drawn over it.
+            .when(self.picker.is_some(), |d| d.child(deferred(enter(div().absolute().inset_0().child(self.picker_view(&k, cx)), "picker-in", 0.)).with_priority(2)))
             .when_some(self.menu_view(&k, window, cx), |d, m| d.child(m))
     }
 }

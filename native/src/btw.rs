@@ -55,10 +55,10 @@ impl Shell {
         matches!(&self.page, Page::Convo(sid) if self.btw.get(sid).is_some_and(|b| b.open))
     }
 
-    /// Something is being written in the panel.
-    pub fn typing_btw(&self, window: &Window, cx: &App) -> bool {
-        let field = self.btw_input.read(cx);
-        field.focus_handle(cx).is_focused(window) && !field.value().is_empty()
+    /// The panel has the keyboard: ⌘↵ and ⌘⌫ are about its text, never about a request that waits.
+    /// Even when its field is empty: the same key pressed twice must not answer the request.
+    pub fn in_btw(&self, window: &Window, cx: &App) -> bool {
+        self.settings.is_none() && self.btw_open() && self.btw_input.read(cx).focus_handle(cx).is_focused(window)
     }
 
     pub fn toggle_btw(&mut self, window: &mut Window, cx: &mut Context<Self>) {

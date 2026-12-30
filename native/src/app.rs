@@ -1565,11 +1565,11 @@ impl Shell {
             (true, false, ",") => self.toggle_settings(cx),
             (true, false, ".") => self.stop(cx),
             (true, false, "[") => self.go_index(window, cx),
+            (true, _, "enter") if self.in_btw(window, cx) => self.submit_btw(window, cx),
             // With ⌘: a request can come while typing, and a plain Enter must never approve it.
             (true, false, "enter") if asked => self.answer("allow", cx),
             (true, true, "enter") if asked => self.answer("always", cx),
-            // In the side question's field, it erases what is typed there.
-            (true, false, "backspace") if asked && !self.typing_btw(window, cx) => self.answer("deny", cx),
+            (true, false, "backspace") if asked && !self.in_btw(window, cx) => self.answer("deny", cx),
             (true, false, d) if d.len() == 1 && matches!(d.as_bytes()[0], b'1'..=b'9') => {
                 let i = (d.as_bytes()[0] - b'1') as usize;
                 if let Some(e) = self.listed().get(i).cloned() {
