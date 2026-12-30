@@ -134,27 +134,35 @@ const gitOk = (...args) => {
 const readAt = (rev) => (f) => git("show", `${rev}:${f}`);
 
 /**
- * Identity problems in the commits of `revs` (git log arguments).
- * Strict (local push): author and committer exactly Kwickos.
- * Otherwise (CI): the noreply address with an ID and GitHub as committer are accepted too (merges made on github.com).
+ * Identity problem of one signature, or null. Everyone signs as themselves; only the name Kwickos is checked:
+ * with another address than the account's, GitHub credits someone else.
+ * `strict` (local push): the address with its ID only. Otherwise (CI), the one without ID is accepted too.
+ * `owner` (release PRs): nobody but Kwickos.
  */
-export function checkCommits(revs, { strict }) {
-  const output = git("log", "--format=%h%x1f%an%x1f%ae%x1f%cn%x1f%ce%x1f%B%x1e", ...revs);
+export function checkIdentity(name, email, { strict = false, owner = false } = {}) {
+  if (name !== OWNER && !owner) return null;
+  if (name === OWNER && (strict ? email === EMAIL : GITHUB_EMAIL.test(email))) return null;
+  return `${name} <${email}>, expected ${OWNER} <${EMAIL}>`;
+}
+
+/** Identity problems in the commits of `revs` (git log arguments), with the options of checkIdentity. */
+export function checkCommits(revs, options) {
+  const output = git("log", "--format=%h%x1f%an%x1f%ae%x1f%cn%x1f%ce", ...revs);
   const problems = [];
-  for (const block of output.split("\x1e")) {
-    if (!block.trim()) continue;
-    const [h, an, ae, cn, ce, body] = block.trim().split("\x1f");
-    const author = `${an} <${ae}>`;
-    const committer = `${cn} <${ce}>`;
-    const kwickos = (name, email) => name === OWNER && (strict ? email === EMAIL : GITHUB_EMAIL.test(email));
-    if (!kwickos(an, ae)) problems.push(`${h}: author ${author}, expected ${OWNER} <${EMAIL}>`);
-    if (!kwickos(cn, ce) && (strict || committer !== GITHUB_COMMITTER)) problems.push(`${h}: committer ${committer}, expected ${OWNER} <${EMAIL}>`);
-    if (CO_AUTHOR.test(body ?? "")) problems.push(`${h}: Co-authored-by trailer not allowed (${OWNER} is the only author)`);
+  for (const line of output.split("\n").filter(Boolean)) {
+    const [h, an, ae, cn, ce] = line.split("\x1f");
+    const author = checkIdentity(an, ae, options);
+    if (author) problems.push(`${h}: author ${author}`);
+    // Commits made on github.com are committed by GitHub.
+    const committer = `${cn} <${ce}>` !== GITHUB_COMMITTER && checkIdentity(cn, ce, options);
+    if (committer) problems.push(`${h}: committer ${committer}`);
   }
   return problems;
 }
 
 const currentBranch = () => git("branch", "--show-current");
+/** Value of a git setting, empty when it is not set. */
+const setting = (key) => (gitOk("config", "--get", key) ? git("config", "--get", key) : "");
 
 /** Active hooks folder: this checkout's .githooks with its three hooks executable, otherwise null. */
 export function hooksDir(cwd = ".") {
@@ -175,15 +183,15 @@ export function hooksDir(cwd = ".") {
 function preCommit() {
   const branch = currentBranch();
   if (branch === MAIN) return [`no commit on ${MAIN}: create a branch (git switch -c feat/<subject>).`];
-  const name = git("config", "user.name");
-  const email = git("config", "user.email");
-  if (name !== OWNER || email !== EMAIL) return [`git signs as "${name} <${email}>", expected ${OWNER} <${EMAIL}> (git config user.name/user.email).`];
-  return [];
+  const reason = checkIdentity(setting("user.name"), setting("user.email"), { strict: true });
+  return reason ? [`git signs as ${reason} (git config user.email).`] : [];
 }
 
+/** Kwickos's own commits have no co-author; the others say who they want. */
 function commitMsg(file) {
+  if (setting("user.name") !== OWNER) return [];
   const message = readFileSync(file, "utf8").replace(/^#.*$/gm, "");
-  return CO_AUTHOR.test(message) ? [`Co-authored-by trailer not allowed: ${OWNER} is the only author.`] : [];
+  return CO_AUTHOR.test(message) ? [`no Co-authored-by trailer in the commits of ${OWNER}.`] : [];
 }
 
 /** A channel moves forward only, onto a commit of main tagged with a release of its kind. */
@@ -198,19 +206,16 @@ function checkChannelMove(name, localSha, remoteSha) {
 }
 
 function prePush(url, lines) {
-  if (!isOfficialRemote(url)) return [`${url} is not ${REPO}.`];
-  try {
-    const login = execFileSync("gh", ["api", "user", "--jq", ".login"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
-    if (login && login !== OWNER) return [`gh is logged in as "${login}" (gh auth switch -u ${OWNER}).`];
-  } catch {
-    // gh missing or offline: the server checks anyway.
-  }
+  // Branches and tags of a fork are its owner's business: only the commits are checked there.
+  const official = isOfficialRemote(url);
   const problems = [];
   for (const line of lines) {
     const [, localSha, ref, remoteSha] = line.trim().split(/\s+/);
     if (!ref) continue;
     const deletion = localSha === ZERO;
-    if (ref.startsWith("refs/heads/")) {
+    if (!official) {
+      // Nothing to check but the commits, below.
+    } else if (ref.startsWith("refs/heads/")) {
       const name = ref.slice("refs/heads/".length);
       if (name === MAIN) {
         problems.push(`${MAIN} only receives PRs merged with squash: push a branch and open a PR.`);
@@ -257,20 +262,22 @@ function prePush(url, lines) {
 // ------------------------------------------------------------ CI (GitHub Actions, pull_request event)
 
 function ci(env = process.env) {
-  const { HEAD_REF: branch, PR_TITLE: title, BASE_REF = MAIN, HEAD_SHA = "HEAD" } = env;
+  const { HEAD_REF: branch, HEAD_REPO = REPO, PR_TITLE: title, BASE_REF = MAIN, HEAD_SHA = "HEAD" } = env;
   const base = `origin/${BASE_REF}`;
+  // In a fork, branches have any name, and none of them is a release.
+  const fork = HEAD_REPO !== REPO;
   const problems = [];
   if (BASE_REF !== MAIN) problems.push(`a PR targets ${MAIN} (not ${BASE_REF}).`);
-  const branchReason = checkBranch(branch ?? "");
+  const branchReason = fork ? null : checkBranch(branch ?? "");
   if (branchReason) problems.push(`branch: ${branchReason}`);
   const titleReason = checkTitle(title);
   if (titleReason) problems.push(titleReason);
 
-  const release = /^release\/v(.+)$/.exec(branch ?? "")?.[1];
+  const release = fork ? undefined : /^release\/v(.+)$/.exec(branch ?? "")?.[1];
   if (release && title !== `release: v${release}`) problems.push(`a release PR is titled "release: v${release}".`);
   if (!release && /^release:/.test(title ?? "")) problems.push("a release: title is reserved for the release/v<version> branches created by npm run release.");
 
-  problems.push(...checkCommits([HEAD_SHA, "--not", base], { strict: false }));
+  problems.push(...checkCommits([HEAD_SHA, "--not", base], { owner: !!release }));
 
   try {
     const before = singleVersion(readAt(base));
