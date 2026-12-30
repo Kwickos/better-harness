@@ -5,7 +5,7 @@ The repository rules are in [CONTRIBUTING.md](CONTRIBUTING.md). GitHub enforces 
 - Never commit or push to `main`. Work on the session's branch (`features/…`) or on a `<type>/<subject>` branch.
 - `beta` and `stable` are release channels: only `npm run release` moves them. Never push to them.
 - PR title: `<type>: <description>`, with a type among feat, fix, perf, refactor, docs, test, build, ci, chore, revert. It becomes the commit on `main`.
-- Commits by `Kwickos <126871467+Kwickos@users.noreply.github.com>`, without `Co-authored-by`.
+- Commits are signed by the person you work for, with the git identity they set: never change it. No `Co-authored-by` for Claude. When that person is Kwickos, the address is `126871467+Kwickos@users.noreply.github.com`.
 - Squash merge only (`gh pr merge --squash`).
 - Do not touch versions, tags or releases: only `npm run release` does it, and only when the user asks.
 - A hook refusal gets fixed, not bypassed: no `--no-verify`, no change to `core.hooksPath`.

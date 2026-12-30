@@ -1,13 +1,13 @@
 // Tests of the repository rules and of the Claude session guard: node --test scripts/rules.test.mjs
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { test } from "node:test";
 import { analyze, commands, parse } from "../.claude/hooks/git-guard.mjs";
-import { EMAIL, channelAccepts, checkBranch, checkTitle, compareVersions, singleVersion } from "./rules.mjs";
+import { EMAIL, channelAccepts, checkBranch, checkIdentity, checkTitle, compareVersions, singleVersion } from "./rules.mjs";
 
 test("branch names", () => {
   for (const ok of ["feat/beta-channel", "fix/scroll", "features/regles-travail-release-abe25c", "docs/readme", "release/v0.2.0", "release/v1.0.0-beta.3", "chore/bump.deps"]) {
@@ -39,6 +39,80 @@ test("PR titles", () => {
   }
   for (const no of ["Add the beta channel", "feat:no space", "feature: x", "feat: ends with a period.", "release: 0.2.0", "release(x): v0.2.0", `feat: ${"x".repeat(70)}`, "", undefined]) {
     assert.notEqual(checkTitle(no), null, String(no));
+  }
+});
+
+test("identities: everyone signs as themselves", () => {
+  const short = "Kwickos@users.noreply.github.com";
+  for (const options of [{}, { strict: true }]) {
+    assert.equal(checkIdentity("Ada", "ada@example.com", options), null);
+    assert.equal(checkIdentity("Kwickos", EMAIL, options), null);
+    assert.notEqual(checkIdentity("Kwickos", "someone@example.com", options), null);
+  }
+  assert.equal(checkIdentity("Kwickos", short), null);
+  assert.notEqual(checkIdentity("Kwickos", short, { strict: true }), null);
+  // A release only holds Kwickos's commits.
+  assert.equal(checkIdentity("Kwickos", EMAIL, { owner: true }), null);
+  assert.notEqual(checkIdentity("Ada", "ada@example.com", { owner: true }), null);
+});
+
+test("CI: PRs of contributors and of forks", () => {
+  const dir = mkdtempSync(join(tmpdir(), "bh-ci-"));
+  try {
+    const git = (...args) => execFileSync("git", args, { cwd: dir, encoding: "utf8" }).trim();
+    const sign = (name, email) => (git("config", "user.name", name), git("config", "user.email", email));
+    git("init", "-q", "-b", "main");
+    sign("Kwickos", EMAIL);
+    const setVersion = (v) => {
+      const files = {
+        "package.json": JSON.stringify({ version: v }),
+        "package-lock.json": JSON.stringify({ version: v, packages: { "": { version: v } } }),
+        "src-tauri/tauri.conf.json": JSON.stringify({ version: v }),
+        "src-tauri/Cargo.toml": `version = "${v}"\n`,
+        "src-tauri/Cargo.lock": `name = "better-harness"\nversion = "${v}"\n`,
+        "native/Cargo.toml": `version = "${v}"\n`,
+        "native/Cargo.lock": `name = "better-harness-native"\nversion = "${v}"\n`,
+      };
+      for (const [file, text] of Object.entries(files)) {
+        mkdirSync(dirname(join(dir, file)), { recursive: true });
+        writeFileSync(join(dir, file), text);
+      }
+      git("add", ".");
+    };
+    const commit = (message) => (git("commit", "-q", "--allow-empty", "-m", message), git("rev-parse", "HEAD"));
+    const from = (start) => git("checkout", "-q", "--detach", start);
+    setVersion("0.1.0");
+    const base = commit("A");
+    git("update-ref", "refs/remotes/origin/main", base);
+
+    sign("Ada", "ada@example.com");
+    const theirs = commit("B\n\nCo-authored-by: Bob <bob@example.com>");
+    from(base);
+    setVersion("0.2.0");
+    const theirVersion = commit("C");
+    from(base);
+    sign("Kwickos", "someone@example.com");
+    const wrongAddress = commit("D");
+    from(base);
+    sign("Kwickos", EMAIL);
+    setVersion("0.2.0");
+    const ours = commit("E");
+
+    const rules = fileURLToPath(new URL("./rules.mjs", import.meta.url));
+    const official = "Kwickos/better-harness";
+    const accepted = (HEAD_SHA, HEAD_REPO, HEAD_REF, PR_TITLE) =>
+      spawnSync(process.execPath, [rules, "ci"], { cwd: dir, env: { ...process.env, HEAD_SHA, HEAD_REPO, HEAD_REF, PR_TITLE, BASE_REF: "main" } }).status === 0;
+    assert.ok(accepted(theirs, "ada/better-harness", "patch-1", "fix: a thing"), "a fork names its branches as it likes");
+    assert.ok(accepted(theirs, official, "fix/a-thing", "fix: a thing"), "anyone's commits in a branch of the repository");
+    assert.ok(!accepted(theirs, official, "patch-1", "fix: a thing"), "branch names count in the repository");
+    assert.ok(!accepted(theirs, "ada/better-harness", "patch-1", "A thing"), "the title counts everywhere");
+    assert.ok(!accepted(theirVersion, "ada/better-harness", "patch-1", "fix: a thing"), "no version change from a fork");
+    assert.ok(!accepted(theirVersion, "ada/better-harness", "release/v0.2.0", "release: v0.2.0"), "no release from a fork");
+    assert.ok(!accepted(theirVersion, official, "release/v0.2.0", "release: v0.2.0"), "a release is Kwickos's");
+    assert.ok(accepted(ours, official, "release/v0.2.0", "release: v0.2.0"), "npm run release");
+    assert.ok(!accepted(wrongAddress, official, "fix/a-thing", "fix: a thing"), "Kwickos with another address");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
   }
 });
 
@@ -375,8 +449,12 @@ test("pre-push: release channels move forward, onto release commits of main", ()
     git("update-ref", "refs/remotes/origin/main", untagged);
     const zero = "0".repeat(40);
     const rules = fileURLToPath(new URL("./rules.mjs", import.meta.url));
-    const accepted = (line) =>
-      spawnSync(process.execPath, [rules, "pre-push", "origin", "https://github.com/Kwickos/better-harness.git"], { cwd: dir, input: `${line}\n`, encoding: "utf8" }).status === 0;
+    const accepted = (line, repo = "Kwickos/better-harness") =>
+      spawnSync(process.execPath, [rules, "pre-push", "origin", `https://github.com/${repo}.git`], { cwd: dir, input: `${line}\n`, encoding: "utf8" }).status === 0;
+    assert.ok(!accepted(`refs/heads/main ${untagged} refs/heads/main ${beta}`), "main only receives PRs");
+    assert.ok(!accepted(`refs/heads/x ${untagged} refs/heads/patch-1 ${zero}`), "branch names count in the repository");
+    assert.ok(accepted(`refs/heads/main ${untagged} refs/heads/main ${beta}`, "ada/better-harness"), "a fork moves its main as it likes");
+    assert.ok(accepted(`refs/heads/x ${untagged} refs/heads/patch-1 ${zero}`, "ada/better-harness"), "a fork names its branches as it likes");
     assert.ok(accepted(`refs/heads/stable ${stable} refs/heads/stable ${zero}`), "stable created on a stable release");
     assert.ok(!accepted(`refs/heads/stable ${beta} refs/heads/stable ${stable}`), "stable never takes a beta");
     assert.ok(accepted(`refs/heads/beta ${beta} refs/heads/beta ${stable}`), "beta moves to a beta release");
