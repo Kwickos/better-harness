@@ -252,6 +252,9 @@ pub struct Shell {
     pub pal: Pal,
     pub find: Option<Find>,
     pub find_input: Entity<TextareaState>,
+    /// Questions on the side, by conversation.
+    pub btw: HashMap<String, crate::btw::Btw>,
+    pub btw_input: Entity<TextareaState>,
     /// What was just unfolded, for its entrance.
     pub unfolding: Option<(String, Instant)>,
     pub metrics: crate::engine::events::MetricsSnapshot,
@@ -415,6 +418,7 @@ impl Shell {
         };
         let doc_search = field(1, "", window, cx);
         let find_input = field(1, "", window, cx);
+        let btw_input = field(5, tr("Ask Claude something small", "Une petite question pour Claude"), window, cx);
         let sim = Sim::new(prefs.device.clone(), cx);
         let sliders = Sliders::new(&prefs, cx);
         let me = cx.weak_entity();
@@ -457,6 +461,11 @@ impl Shell {
             cx.subscribe_in(&find_input, window, |this, _, ev: &InputEvent, _, cx| match ev {
                 InputEvent::Change => this.look_up(cx),
                 InputEvent::PressEnter { shift, .. } => this.next_hit(if *shift { -1 } else { 1 }, cx),
+                _ => {}
+            }),
+            cx.subscribe_in(&btw_input, window, |this, _, ev: &InputEvent, window, cx| match ev {
+                InputEvent::PressEnter { shift: false, .. } => this.submit_btw(window, cx),
+                InputEvent::Change => cx.notify(),
                 _ => {}
             }),
             // Before the field's own bindings: the arrows walk the list, Escape goes back.
@@ -549,6 +558,8 @@ impl Shell {
             pal: Pal::default(),
             find: None,
             find_input,
+            btw: HashMap::new(),
+            btw_input,
             unfolding: None,
             metrics: Default::default(),
             meter: Arc::new(crate::engine::metrics::Metrics::new()),
@@ -588,7 +599,7 @@ impl Shell {
         cx.spawn(async move |this, cx| loop {
             cx.background_executor().timer(Duration::from_millis(160)).await;
             let alive = this.update(cx, |this, cx| {
-                if this.convos.values().any(|c| c.started.is_some()) || this.sessions.iter().any(|s| s.state == "busy") {
+                if this.convos.values().any(|c| c.started.is_some()) || this.sessions.iter().any(|s| s.state == "busy") || this.btw.values().any(crate::btw::Btw::waiting) {
                     this.beat += 1;
                     cx.notify();
                 }
@@ -974,6 +985,7 @@ impl Shell {
         self.assist = None;
         self.page = Page::Convo(sid.clone());
         self.find = None;
+        self.btw_input.update(cx, |i, cx| i.set_value("", window, cx));
         self.fit_side(cx);
         self.changes = Changes::default();
         if self.side == Some(Side::Changes) {
@@ -1064,6 +1076,9 @@ impl Shell {
     pub fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let text = self.input.read(cx).value();
         let mut text = text.trim().to_string();
+        if let Some(question) = crate::btw::typed(&text) {
+            return self.btw_from_field(question, window, cx);
+        }
         let files = self.files.remove(&self.page_key()).unwrap_or_default();
         if !files.is_empty() {
             let list = files.iter().map(|f| mention(f)).collect::<Vec<_>>().join(" ");
@@ -1285,6 +1300,7 @@ impl Shell {
             UiEvent::SessionRemoved { sid } => {
                 self.sessions.retain(|s| s.sid != *sid);
                 self.convos.remove(sid);
+                self.btw.remove(sid);
                 if self.page == Page::Convo(sid.clone()) {
                     self.go_index(window, cx);
                 }
@@ -1534,6 +1550,7 @@ impl Shell {
             (true, true, "s") => self.toggle_side(Side::Phone, window, cx),
             (true, true, "a") => self.toggle_side(Side::Agents, window, cx),
             (true, false, "f") if matches!(self.page, Page::Convo(_)) && self.settings.is_none() => self.toggle_find(window, cx),
+            (true, false, ";") if self.settings.is_none() => self.toggle_btw(window, cx),
             (true, false, "s") if self.doc.dirty => self.save_doc(false, cx),
             (true, false, "k") => self.palette(window, cx),
             (true, false, "n") => {
@@ -1548,10 +1565,11 @@ impl Shell {
             (true, false, ",") => self.toggle_settings(cx),
             (true, false, ".") => self.stop(cx),
             (true, false, "[") => self.go_index(window, cx),
+            (true, _, "enter") if self.in_btw(window, cx) => self.submit_btw(window, cx),
             // With ⌘: a request can come while typing, and a plain Enter must never approve it.
             (true, false, "enter") if asked => self.answer("allow", cx),
             (true, true, "enter") if asked => self.answer("always", cx),
-            (true, false, "backspace") if asked => self.answer("deny", cx),
+            (true, false, "backspace") if asked && !self.in_btw(window, cx) => self.answer("deny", cx),
             (true, false, d) if d.len() == 1 && matches!(d.as_bytes()[0], b'1'..=b'9') => {
                 let i = (d.as_bytes()[0] - b'1') as usize;
                 if let Some(e) = self.listed().get(i).cloned() {
@@ -1560,6 +1578,7 @@ impl Shell {
             }
             (false, false, "escape") if self.settings.is_some() => self.toggle_settings(cx),
             (false, false, "escape") if self.find.is_some() => self.toggle_find(window, cx),
+            (false, false, "escape") if self.close_btw(window, cx) => {}
             (false, false, "escape") if self.side.is_some() => self.close_side(cx),
             (false, false, "escape") if self.page != Page::Index => self.go_index(window, cx),
             _ => return false,
@@ -1854,6 +1873,9 @@ impl Shell {
             item(tr("Mention a file", "Mentionner un fichier"), "@", |s, w, cx| s.type_in("@", w, cx)).icon("at-sign"),
             item(tr("Commands and skills", "Commandes et skills"), "/", |s, w, cx| s.type_in("/", w, cx)).icon("terminal"),
         ];
+        if self.page != Page::Index {
+            items.push(item(tr("Side question", "Question en aparté"), "⌘;", |s, w, cx| s.toggle_btw(w, cx)).icon("message-circle-question-mark"));
+        }
         if self.page == Page::Index && self.branch(&self.choice.cwd, cx).is_some() {
             items.push(item(tr("Work in a separate copy", "Travailler dans une copie à part"), "worktree", |s, _, _| s.choice.worktree = !s.choice.worktree).icon("git-branch").section(" ").on(self.choice.worktree));
         }
@@ -1966,9 +1988,11 @@ impl Shell {
             self.assist = None;
             return;
         };
+        // Not a command of the CLI: the app asks it itself.
+        let aside = sign == '/' && self.page != Page::Index && matches(&text[start + 1..at], crate::btw::COMMAND);
         let (asked, query, cwd, hub) = (self.assist_asked, text[start + 1..at].to_string(), self.cwd(), self.hub.clone());
         cx.spawn(async move |this, cx| {
-            let items = match (hub, sign) {
+            let mut items = match (hub, sign) {
                 (None, _) => crate::demo::mentions(sign, &query),
                 (_, '@') => {
                     cx.background_executor().timer(Duration::from_millis(60)).await;
@@ -1989,6 +2013,9 @@ impl Shell {
                         .collect()
                 }
             };
+            if aside && !items.iter().any(|(name, _, _)| name == crate::btw::COMMAND) {
+                items.insert(0, (crate::btw::COMMAND.into(), format!("/{}", crate::btw::COMMAND), tr("Ask on the side, without stopping Claude", "Demander en aparté, sans arrêter Claude").into()));
+            }
             let _ = this.update(cx, |this, cx| {
                 if this.assist_asked == asked {
                     this.assist = (!items.is_empty()).then(|| Assist { start, sign, items, cursor: 0, scroll: ScrollHandle::new() });
