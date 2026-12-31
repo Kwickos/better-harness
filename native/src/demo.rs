@@ -73,6 +73,7 @@ fn done(sid: &str, id: &str, text: &str) -> UiEvent {
     UiEvent::ToolResult { sid: sid.into(), tool_use_id: id.into(), parent: None, is_error: false, text: text.into(), truncated: false, artifact: None }
 }
 
+pub const ASIDE: &str = "C'est `src/composer.rs`. Je l'ai choisi parce que le champ et son bouton d'envoi y sont tous les deux.";
 const FIRST: &str = "Je regarde comment le champ est construit avant d'y toucher.";
 const REPLY: &str = "Le champ grandit avec son contenu, plafonné à **260 px**. Trois choses à corriger :\n\n1. Le bouton d'envoi n'a pas d'état inactif quand le champ est vide.\n2. Le modèle et les permissions sont dans l'en-tête, loin de l'action.\n3. Rien ne dit qu'un message peut partir pendant une réponse.\n\n```rust\nfn send(&mut self, text: String) {\n    // Un message envoyé pendant une réponse attend son tour.\n    if self.busy {\n        self.queue.push(text);\n        return;\n    }\n    self.write(\"user\", &text, 42);\n}\n```\n\nJe commence par `src/composer.rs`.";
 

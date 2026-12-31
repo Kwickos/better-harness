@@ -260,7 +260,7 @@ function checkGitCommand(sub, rest, cwd, ctx, appended) {
     if (modifies && names.some((n) => /^alias(\.|$)/i.test(n))) return "no new git alias: write the commands in full.";
     if (modifies && names.some((n) => /^include(if)?(\.|$)/i.test(n))) return "no git config include: it could bring in aliases or turn the hooks off.";
     const value = pos[1];
-    if (modifies && ((key === "user.name" && value !== OWNER) || (key === "user.email" && value !== EMAIL))) return `the commits of this repository are signed ${OWNER} <${EMAIL}>.`;
+    if (modifies && ((key === "user.name" && value !== OWNER) || (key === "user.email" && value !== EMAIL))) return "the user chooses who signs their commits (git config user.name/user.email), not a session.";
     return null;
   }
 

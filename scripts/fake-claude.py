@@ -44,8 +44,11 @@ while True:
         break
     if msg.get("type") == "control_request":
         sub = msg["request"].get("subtype")
+        body = {"commands": []}
+        if sub == "side_question":
+            body = {"response": f"On the side: \"{msg['request']['question']}\"", "synthetic": False}
         send({"type": "control_response", "response": {"subtype": "success", "request_id": msg["request_id"],
-                                                        "response": {"commands": []}}})
+                                                        "response": body}})
         if sub == "initialize":
             send({"type": "system", "subtype": "init", "session_id": session_id, "cwd": ".",
                   "model": "fake-model", "tools": ["Bash", "Read", "Edit"], "permissionMode": "default",

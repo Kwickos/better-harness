@@ -1,5 +1,17 @@
 English · [Français](CONTRIBUTING.fr.md)
 
+# Contributing
+
+Everyone is welcome: your commits stay yours, and your name stays on the change in `main`.
+
+1. Fork the repository, and clone your fork. [Development](docs/DEVELOPMENT.md) says how to run the app and its tests.
+2. Make one change per PR, signed with your own git identity. In your fork, name the branch as you like.
+3. Open a PR to `main`, titled `<type>: <description>`: `fix: keep the scroll position`. Say what changes, why, and how you tested it.
+
+For your first PR, the CI waits for a maintainer to start it. A maintainer may add commits to your branch before the merge: keep "Allow edits by maintainers" on.
+
+An idea for something big? Open an issue first, to agree on it before you write the code.
+
 # Repository rules
 
 `main` only moves through a PR merged with squash. Everything else follows from that, and nothing slips past: GitHub refuses what the hooks would let through.
@@ -17,13 +29,13 @@ English · [Français](CONTRIBUTING.fr.md)
 
 ## Working
 
-1. **One branch per change**, named `<type>/<subject>`: `feat/beta-channel`, `fix/list-scroll`. The subject is written in lowercase letters, digits and hyphens.
+1. **One branch per change**, named `<type>/<subject>`: `feat/beta-channel`, `fix/list-scroll`. The subject is written in lowercase letters, digits and hyphens. Only the branches of this repository are checked, not those of a fork.
    - Types: `feat`, `fix`, `perf`, `refactor`, `docs`, `test`, `build`, `ci`, `chore`, `revert`.
    - `features/…` is the prefix of Claude app sessions: it is accepted as is.
    - `release/v…` is reserved for `npm run release`.
-2. **Commits signed `Kwickos <126871467+Kwickos@users.noreply.github.com>`**, with no `Co-authored-by` trailer. It is the account's noreply address, the one GitHub uses for squash merges: with any other address, each merge adds a `Co-authored-by`.
+2. **Everyone signs their own commits**, and may credit co-authors. Only Kwickos's are checked: they use the account's noreply address, `126871467+Kwickos@users.noreply.github.com`, or GitHub would credit someone else.
 3. **A PR to `main`** whose title follows `<type>: <description>` (or `<type>(scope): …`), 72 characters at most, no trailing period. This title becomes the commit on `main`.
-4. **The CI must pass**: `rules` (branch, title, authors, version), `web` (`npm run build`) and `rust` (`cargo check` of `src-tauri` and `native`).
+4. **The CI must pass**: `rules` (branch, title, version, and a release made by Kwickos only), `web` (`npm run build`) and `rust` (`cargo check` of `src-tauri` and `native`).
 5. **Squash merge.** The branch is deleted on GitHub after the merge.
 
 The version never changes in an ordinary PR: only `npm run release` bumps it.
@@ -61,7 +73,7 @@ The script checks the Kwickos account, the hooks and the GitHub protections. It 
 | --- | --- | --- |
 | GitHub (`scripts/protections.mjs`) | `main`: PR required, squash only, CI `rules` `web` `rust`, linear history, no force-push or deletion. Branches: only allowed names can be created. `beta`, `stable`: forward only, never deleted. Tags: only `v…` can be created, and none moves or disappears. Immutable releases. | No: no exception, not even for the owner. |
 | CI (`.github/workflows/`) | Checks of a PR, required by GitHub before the merge. | No. |
-| Git hooks (`.githooks/`) | Refuse locally: commit on `main`, wrong identity, `Co-authored-by`, push to `main`, wrong branch name, tag outside a release, `beta` or `stable` moved anywhere but forward onto a release commit. | With `--no-verify`, but GitHub refuses afterwards. |
+| Git hooks (`.githooks/`) | Refuse locally: commit on `main`, commit signed Kwickos with another address or with a `Co-authored-by`. When pushing to this repository, not to a fork: push to `main`, wrong branch name, tag outside a release, `beta` or `stable` moved anywhere but forward onto a release commit. | With `--no-verify`, but GitHub refuses afterwards. |
 | Claude sessions (`.claude/settings.json`) | Block `--no-verify`, turning the hooks off (including through `sh -c`, `xargs`, aliases), pushes of `main`, `beta`, `stable` or tags, merges other than squash, `--admin`, hand-made releases and API writes to the protections. A PR that touches the rules is merged by the user on github.com, never by a session. | No, for a Claude session. |
 
 The hooks are turned on by `npm install`, and at the start of every Claude session. By hand: `node scripts/rules.mjs install`.

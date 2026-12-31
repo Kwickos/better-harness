@@ -51,6 +51,8 @@ struct Proc {
 
 /// A page or a server can take a while to come up.
 const PANE_TIMEOUT: Duration = Duration::from_secs(75);
+/// An answer on the side is a whole one, from a long conversation at times.
+const ASIDE_TIMEOUT: Duration = Duration::from_secs(120);
 
 fn is_pane_tool(name: &Value) -> bool {
     name == crate::engine::app_tool::SERVERS || name == crate::engine::app_tool::BROWSER
@@ -91,6 +93,8 @@ struct Session {
     busy: bool,
     /// Messages sent that Claude hasn't read yet: the work isn't over while there are some.
     unread: HashSet<String>,
+    /// Questions on the side not answered yet: the process stays for them.
+    asides: usize,
     stopping: bool,
     last_active: Instant,
     last_active_ms: u64,
@@ -111,6 +115,7 @@ impl Session {
             proc: None,
             busy: false,
             unread: HashSet::new(),
+            asides: 0,
             stopping: false,
             last_active: Instant::now(),
             last_active_ms,
@@ -515,7 +520,7 @@ impl Hub {
             let live = map.values().filter(|s| s.proc.is_some()).count();
             if live >= max_live {
                 map.values()
-                    .filter(|s| s.proc.is_some() && !s.busy && s.perms.is_empty() && s.p.sid != sid)
+                    .filter(|s| s.proc.is_some() && !s.busy && s.asides == 0 && s.perms.is_empty() && s.p.sid != sid)
                     .min_by_key(|s| s.last_active)
                     .map(|s| s.p.sid.clone())
             } else {
@@ -1057,7 +1062,7 @@ impl Hub {
                 .lock()
                 .unwrap()
                 .values()
-                .filter(|s| s.proc.is_some() && !s.busy && s.perms.is_empty() && s.last_active.elapsed() > limit)
+                .filter(|s| s.proc.is_some() && !s.busy && s.asides == 0 && s.perms.is_empty() && s.last_active.elapsed() > limit)
                 .map(|s| s.p.sid.clone())
                 .collect();
             for v in victims {
@@ -1155,16 +1160,20 @@ impl Hub {
     /// Control request whose answer is awaited (context, MCP status…).
     /// Returns `None` if no process runs for this session.
     pub async fn request(self: &Arc<Self>, sid: &str, request: Value) -> Result<Option<Value>, String> {
-        self.ask(sid, request).await?.transpose()
+        self.request_within(sid, request, Duration::from_secs(10)).await
+    }
+
+    async fn request_within(self: &Arc<Self>, sid: &str, request: Value, limit: Duration) -> Result<Option<Value>, String> {
+        self.ask(sid, request, limit).await?.transpose()
     }
 
     /// Same as `request`, but tells a refusal by the CLI (inner error) from a request left unanswered (outer error).
-    async fn ask(self: &Arc<Self>, sid: &str, request: Value) -> Result<Option<Result<Value, String>>, String> {
-        let stdin = {
+    async fn ask(self: &Arc<Self>, sid: &str, request: Value, limit: Duration) -> Result<Option<Result<Value, String>>, String> {
+        let proc = {
             let map = self.sessions.lock().unwrap();
-            map.get(sid).and_then(|s| s.proc.as_ref().map(|p| p.stdin.clone()))
+            map.get(sid).and_then(|s| s.proc.as_ref().map(|p| (p.stdin.clone(), p.exited.clone())))
         };
-        let Some(stdin) = stdin else { return Ok(None) };
+        let Some((stdin, exited)) = proc else { return Ok(None) };
         let id = self.next_req();
         let (tx, rx) = tokio::sync::oneshot::channel();
         self.pending.lock().unwrap().insert(id.clone(), tx);
@@ -1172,12 +1181,50 @@ impl Hub {
             self.pending.lock().unwrap().remove(&id);
             return Err(e);
         }
-        match tokio::time::timeout(Duration::from_secs(10), rx).await {
+        // A process that stops answers nothing anymore: no need to wait until the limit.
+        let gone = async {
+            while !exited.load(Ordering::SeqCst) {
+                tokio::time::sleep(Duration::from_millis(250)).await;
+            }
+        };
+        let answer = tokio::select! {
+            biased;
+            answer = tokio::time::timeout(limit, rx) => answer,
+            _ = gone => {
+                self.pending.lock().unwrap().remove(&id);
+                return Err(tr("The CLI stopped without answering.", "Le CLI s'est arrêté sans répondre.").into());
+            }
+        };
+        match answer {
             Ok(Ok(answer)) => Ok(Some(answer)),
             _ => {
                 self.pending.lock().unwrap().remove(&id);
                 Err(tr("The CLI did not answer.", "Le CLI n'a pas répondu.").into())
             }
+        }
+    }
+
+    /// Question on the side (`/btw`): the CLI answers from the conversation as it is, even in the middle of a
+    /// turn, and keeps nothing of it. `history`: the earlier ones, `[{ question, response }]`.
+    /// Checked on CLI 2.1.358; not in its documentation.
+    pub async fn ask_aside(self: &Arc<Self>, sid: &str, question: &str, history: Value) -> Result<String, String> {
+        let count = |by: isize| {
+            if let Some(s) = self.sessions.lock().unwrap().get_mut(sid) {
+                s.asides = s.asides.saturating_add_signed(by);
+                s.last_active = Instant::now();
+            }
+        };
+        count(1);
+        let answer = async {
+            self.ensure_live(sid).await?;
+            self.request_within(sid, json!({ "subtype": "side_question", "question": question, "history": history }), ASIDE_TIMEOUT).await
+        }
+        .await;
+        count(-1);
+        match answer {
+            Ok(v) => aside_answer(&v.unwrap_or_default()),
+            Err(e) if e.contains("nsupported control request") => Err(tr("This version of the claude CLI can't answer on the side. Update it.", "Cette version du CLI claude ne sait pas répondre en aparté. Mets-la à jour.").into()),
+            Err(e) => Err(e),
         }
     }
 
@@ -1215,7 +1262,7 @@ impl Hub {
         };
         self.persist();
         self.emit_session(sid);
-        let answer = self.ask(sid, json!({ "subtype": "set_permission_mode", "mode": mode })).await;
+        let answer = self.ask(sid, json!({ "subtype": "set_permission_mode", "mode": mode }), Duration::from_secs(10)).await;
         let error = match answer {
             Ok(None | Some(Ok(_))) => return Ok(()),
             Ok(Some(Err(e))) => {
@@ -1603,6 +1650,15 @@ fn kill_group(pid: u32, sig: i32) {
     }
 }
 
+/// A `synthetic` answer doesn't come from the model: the CLI says why it has none.
+fn aside_answer(v: &Value) -> Result<String, String> {
+    match v["response"].as_str().map(str::trim).filter(|t| !t.is_empty()) {
+        Some(text) if v["synthetic"] == true => Err(text.into()),
+        Some(text) => Ok(text.into()),
+        None => Err(tr("Claude gave no answer.", "Claude n'a pas donné de réponse.").into()),
+    }
+}
+
 async fn stop_process(p: Proc) {
     // 1. Close stdin: the CLI exits cleanly (transcript written to disk).
     p.stdin.lock().await.take();
@@ -1623,6 +1679,14 @@ async fn stop_process(p: Proc) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reads_the_answer_on_the_side() {
+        assert_eq!(aside_answer(&json!({ "response": " src/hub.rs\n", "synthetic": false })), Ok("src/hub.rs".into()));
+        assert_eq!(aside_answer(&json!({ "response": "No answer available.", "synthetic": true })), Err("No answer available.".into()));
+        assert!(aside_answer(&json!({ "response": null })).is_err());
+        assert!(aside_answer(&Value::Null).is_err());
+    }
 
     /// Like the real CLI: `bypassPermissions` is refused unless the launch allowed it. `auto` is always refused.
     const FAKE_CLAUDE: &str = r#"#!/bin/sh
