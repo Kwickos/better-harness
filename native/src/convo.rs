@@ -60,11 +60,20 @@ pub struct Perm {
 /// One of the Claudes at work: a subagent, or the main one (`id` empty).
 pub struct Agent {
     pub id: String,
+    /// Its task in the CLI, which then says when it is over. Empty: its tool result does.
+    task: String,
     pub mission: String,
     /// What it did, the last one being what it does.
     pub steps: Vec<Step>,
     pub done: Option<bool>,
     pub started: Instant,
+}
+
+impl Agent {
+    /// The step it is at, or the last one while it thinks about the next.
+    pub fn step(&self) -> Option<&Step> {
+        self.steps.iter().rev().find(|s| s.result.is_none()).or(self.steps.last())
+    }
 }
 
 pub struct Convo {
@@ -215,8 +224,30 @@ impl Convo {
         }
     }
 
+    /// The agents at work, in the background included: they go on after the turn that started them.
+    pub fn crew(&self) -> impl Iterator<Item = &Agent> {
+        self.agents.iter().filter(|a| a.done.is_none())
+    }
+
+    /// The process is gone, and its agents with it.
+    pub fn lose_agents(&mut self) {
+        for a in self.agents.iter_mut().filter(|a| a.done.is_none()) {
+            a.done = Some(false);
+        }
+        self.tail_changed();
+    }
+
     pub fn apply(&mut self, ev: UiEvent) {
         match ev {
+            UiEvent::Agent { task, call, done, .. } => {
+                let Some(a) = self.agents.iter_mut().find(|a| a.task == task || a.id == call) else { return };
+                // Woken up by a message, it starts over.
+                if done.is_none() && a.done.is_some() {
+                    a.started = Instant::now();
+                }
+                (a.task, a.done) = (task, done);
+                self.tail_changed();
+            }
             UiEvent::User { text, .. } => self.push(Row::User(text.trim().to_string().into())),
             UiEvent::Joined { text, ms, .. } => self.join(text.trim().to_string().into(), ms),
             UiEvent::Taken { id, .. } => {
@@ -260,7 +291,7 @@ impl Convo {
                 if let Some(page) = artifact {
                     self.publish(page);
                 }
-                if let Some(a) = self.agents.iter_mut().find(|a| a.id == tool_use_id) {
+                if let Some(a) = self.agents.iter_mut().find(|a| a.id == tool_use_id && a.task.is_empty()) {
                     a.done = Some(!is_error);
                 }
                 if let Some((ix, step)) = self.step_mut(&tool_use_id) {
@@ -283,7 +314,7 @@ impl Convo {
                 if !self.waiting.is_empty() {
                     self.started = Some(Instant::now());
                 }
-                for a in &mut self.agents {
+                for a in self.agents.iter_mut().filter(|a| a.task.is_empty()) {
                     a.done.get_or_insert(true);
                 }
                 let stopped = std::mem::take(&mut self.stopped);
@@ -355,7 +386,7 @@ impl Convo {
                 let past = self.past;
                 let Some(step) = Step::new(tool) else { return };
                 if !past && matches!(step.name.as_str(), "Task" | "Agent") {
-                    self.agents.push(Agent { id: step.id.clone(), mission: step.summary.clone(), steps: vec![], done: None, started: Instant::now() });
+                    self.agents.push(Agent { id: step.id.clone(), task: String::new(), mission: step.summary.clone(), steps: vec![], done: None, started: Instant::now() });
                 }
                 if !past {
                     self.moved = Some(Instant::now());
@@ -712,6 +743,86 @@ mod tests {
         assert_eq!(c.running().unwrap().id, "1");
         c.apply(UiEvent::ToolResult { sid: "s".into(), tool_use_id: "1".into(), parent: None, is_error: false, text: "ok".into(), truncated: false, artifact: None });
         assert!(c.running().is_none());
+    }
+
+    fn agent(c: &mut Convo, task: &str, call: &str, done: Option<bool>) {
+        c.apply(UiEvent::Agent { sid: "s".into(), task: task.into(), call: call.into(), done });
+    }
+    fn result(c: &mut Convo, id: &str, parent: Option<&str>) {
+        c.apply(UiEvent::ToolResult { sid: "s".into(), tool_use_id: id.into(), parent: parent.map(Into::into), is_error: false, text: String::new(), truncated: false, artifact: None });
+    }
+    fn crew(c: &Convo) -> Vec<&str> {
+        c.crew().map(|a| a.id.as_str()).collect()
+    }
+
+    // The order of events is the one of CLI 2.1.358.
+    #[test]
+    fn agents_in_the_background_outlive_the_turn() {
+        let mut c = Convo::new("/".into());
+        for (task, call) in [("a", "1"), ("b", "2")] {
+            say(&mut c, vec![tool(call, "Agent", "{}")]);
+            agent(&mut c, task, call, None);
+            // Launched, not done.
+            result(&mut c, call, None);
+        }
+        say(&mut c, vec![Block::Text { text: "They are at it.".into() }]);
+        end(&mut c);
+        assert_eq!(crew(&c), ["1", "2"]);
+        // The end of a command one of them runs.
+        agent(&mut c, "x", "y", Some(true));
+        assert_eq!(crew(&c), ["1", "2"]);
+        agent(&mut c, "b", "2", Some(true));
+        assert_eq!(crew(&c), ["1"]);
+        agent(&mut c, "a", "1", Some(false));
+        assert_eq!(c.agents.iter().map(|a| a.done).collect::<Vec<_>>(), [Some(false), Some(true)]);
+    }
+
+    #[test]
+    fn a_message_wakes_an_agent_up() {
+        let mut c = Convo::new("/".into());
+        say(&mut c, vec![tool("1", "Agent", "{}")]);
+        agent(&mut c, "a", "1", None);
+        agent(&mut c, "a", "1", Some(true));
+        assert!(crew(&c).is_empty());
+        // The call is now the one of `SendMessage`.
+        agent(&mut c, "a", "9", None);
+        assert_eq!(crew(&c), ["1"]);
+        agent(&mut c, "a", "9", Some(true));
+        assert!(crew(&c).is_empty());
+    }
+
+    #[test]
+    fn agents_end_with_the_process() {
+        let mut c = Convo::new("/".into());
+        say(&mut c, vec![tool("1", "Agent", "{}")]);
+        agent(&mut c, "a", "1", None);
+        c.lose_agents();
+        assert_eq!(c.agents[0].done, Some(false));
+    }
+
+    #[test]
+    fn without_tasks_the_tool_result_ends_an_agent() {
+        let mut c = Convo::new("/".into());
+        say(&mut c, vec![tool("1", "Agent", "{}"), tool("2", "Agent", "{}")]);
+        result(&mut c, "1", None);
+        assert_eq!(crew(&c), ["2"]);
+        end(&mut c);
+        assert!(crew(&c).is_empty());
+    }
+
+    #[test]
+    fn an_agent_shows_the_step_that_runs() {
+        let mut c = Convo::new("/".into());
+        say(&mut c, vec![tool("1", "Agent", "{}")]);
+        assert!(c.agents[0].step().is_none());
+        for id in ["s1", "s2"] {
+            c.apply(UiEvent::Assistant { sid: "s".into(), id: "m".into(), parent: Some("1".into()), blocks: vec![tool(id, "Bash", "{}")] });
+        }
+        let step = |c: &Convo| c.agents[0].step().unwrap().id.clone();
+        result(&mut c, "s2", Some("1"));
+        assert_eq!(step(&c), "s1");
+        result(&mut c, "s1", Some("1"));
+        assert_eq!(step(&c), "s2");
     }
 
     #[test]

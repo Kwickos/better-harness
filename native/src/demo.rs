@@ -74,6 +74,14 @@ fn done(sid: &str, id: &str, text: &str) -> UiEvent {
     UiEvent::ToolResult { sid: sid.into(), tool_use_id: id.into(), parent: None, is_error: false, text: text.into(), truncated: false, artifact: None }
 }
 
+fn agent(sid: &str, id: &str, done: Option<bool>) -> UiEvent {
+    UiEvent::Agent { sid: sid.into(), task: id.into(), call: id.into(), done }
+}
+/// A step of an agent.
+fn agent_step(sid: &str, agent: &str, id: &str, name: &str, summary: &str) -> UiEvent {
+    UiEvent::Assistant { sid: sid.into(), id: "m".into(), parent: Some(agent.into()), blocks: vec![Block::Tool { id: id.into(), name: name.into(), summary: summary.into(), input: "{}".into() }] }
+}
+
 pub const ASIDE: &str = "C'est `src/composer.rs`. Je l'ai choisi parce que le champ et son bouton d'envoi y sont tous les deux.";
 const FIRST: &str = "Je regarde comment le champ est construit avant d'y toucher.";
 const REPLY: &str = "Le champ grandit avec son contenu, plafonné à **260 px**. Trois choses à corriger :\n\n1. Le bouton d'envoi n'a pas d'état inactif quand le champ est vide.\n2. Le modèle et les permissions sont dans l'en-tête, loin de l'action.\n3. Rien ne dit qu'un message peut partir pendant une réponse.\n\n```rust\nfn send(&mut self, text: String) {\n    // Un message envoyé pendant une réponse attend son tour.\n    if self.busy {\n        self.queue.push(text);\n        return;\n    }\n    self.write(\"user\", &text, 42);\n}\n```\n\nJe commence par `src/composer.rs`.";
@@ -89,9 +97,13 @@ pub fn reply(sid: String, cx: &mut Context<Shell>) {
         v.push((500, done(&s, "t1", "pub struct Composer {\n    busy: bool,\n}")));
         v.push((100, tool(&s, "t2", "Grep", "queue.push", json!({ "pattern": "queue.push" }))));
         v.push((400, done(&s, "t2", "src/hub.rs:88")));
-        v.push((100, tool(&s, "a1", "Agent", "Relire la file d'attente", json!({ "description": "Relire la file d'attente", "model": "haiku" }))));
-        let sub = |b| UiEvent::Assistant { sid: s.clone(), id: "m".into(), parent: Some("a1".into()), blocks: vec![b] };
-        v.push((300, sub(Block::Tool { id: "s1".into(), name: "Read".into(), summary: "/src/hub.rs".into(), input: "{}".into() })));
+        for (id, mission) in [("a1", "Relire la file d'attente"), ("a2", "Chercher les tests qui manquent")] {
+            v.push((100, tool(&s, id, "Agent", mission, json!({ "description": mission, "model": "haiku" }))));
+            v.push((10, agent(&s, id, None)));
+            v.push((10, done(&s, id, "Async agent launched successfully.")));
+        }
+        v.push((300, agent_step(&s, "a1", "s1", "Read", "/src/hub.rs")));
+        v.push((200, agent_step(&s, "a2", "s2", "Grep", "#[test]")));
         v.push((100, tool(&s, "t3", "Bash", "cd /private/tmp/projets/better-harness && cargo check", json!({ "command": "cd /private/tmp/projets/better-harness && cargo check", "description": "Vérifier que le projet compile" }))));
         v.push((900, done(&s, "t3", "Finished `dev` profile in 0.84s")));
         for part in REPLY.split_inclusive(' ') {
@@ -131,10 +143,13 @@ pub fn answered(s: &mut Shell, sid: String, cx: &mut Context<Shell>) {
         }
         vec![
             (0, gone),
-            (100, done(&s, "a1", "ok")),
             (500, tool(&s, "t5", crate::engine::next_step::TOOL, "", json!({ "recap": "La file d'attente est en place et les 31 tests passent. Rien n'est commité.", "ask": "Je commite sur cette branche ?", "buttons": [{ "label": "Oui, commite", "message": "Commite sur cette branche." }, { "label": "Tester d'abord", "message": "Lance l'app pour que je l'essaie." }] }))),
             (200, say(&s, Block::Text { text: "Le champ garde maintenant les messages envoyés pendant une réponse, et le modèle se choisit juste en dessous.".into() })),
             (100, UiEvent::Result { sid: s.clone(), is_error: false, subtype: "success".into(), text: None, duration_ms: 1, cost_usd: 0., turns: 1, input_tokens: 0, output_tokens: 0 }),
+            // The agents go on without Claude.
+            (4000, agent_step(&s, "a2", "s3", "Read", "/src/composer.rs")),
+            (4000, agent(&s, "a1", Some(true))),
+            (4000, agent(&s, "a2", Some(true))),
         ]
     });
 }

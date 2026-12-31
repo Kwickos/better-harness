@@ -122,6 +122,15 @@ pub enum UiEvent {
         /// Present when the structured result points to an artifact (`Artifact` tool).
         artifact: Option<ArtifactRef>,
     },
+    /// An agent the CLI follows as a task: at work (`done` is None), or over.
+    Agent {
+        sid: String,
+        /// Stays the same when a message wakes the agent up.
+        task: String,
+        /// The tool call that started it, or woke it up.
+        call: String,
+        done: Option<bool>,
+    },
     User {
         sid: String,
         text: String,

@@ -1574,7 +1574,10 @@ fn line_numbers(lines: &[SharedString]) -> Vec<u32> {
 
 /// `room`: left free under the text, where the character sits.
 fn tail(c: &Convo, sid: &SharedString, size: Pixels, beat: usize, room: f32, k: &Ink, cx: &mut Cx) -> Div {
-    let Some(_) = c.started else { return div().h(px(room)) };
+    let crew = crate::agents::crew(c, beat, k, cx);
+    if c.started.is_none() {
+        return column().pb(px(room)).when_some(crew, |d, crew| d.pt(px(12.)).child(crew));
+    }
     let writing = !c.live.is_empty() && !c.thinking;
     let doing = match () {
         _ if !c.perms.is_empty() => tr("Waiting for you", "Claude t'attend"),
@@ -1587,6 +1590,7 @@ fn tail(c: &Convo, sid: &SharedString, size: Pixels, beat: usize, room: f32, k: 
         // What it is doing is written beside the character.
         .pb(px(room - 26.))
         .when(writing, |d| d.child(div().pb(px(12.)).text_size(size).line_height(relative(1.62)).text_color(k.soft).child(TextView::markdown(SharedString::from(format!("{sid}-live")), c.live.clone()))))
+        .when_some(crew, |d, crew| d.child(div().pt(px(5.)).pb(px(12.)).child(crew)))
         .child(
             div()
                 .flex()
