@@ -9,7 +9,8 @@
 // the CI must pass, the PR is merged with squash, then that commit of main is tagged and published.
 // The build (universal, macOS 13 minimum, signed for the updater) happens before the PR:
 // a version that does not build never reaches main.
-// Running the same command again after a failure resumes where it stopped.
+// Running the same command again after a failure resumes where it stopped: a draft left by an
+// upload cut short is replaced.
 // The private key stays on this Mac: ~/.tauri/better-harness.key, password in the Keychain.
 
 import { execFileSync, spawnSync } from "node:child_process";
@@ -17,6 +18,7 @@ import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { KEY, OUT, packageApp } from "./bundle.mjs";
 import { verify as verifyProtections } from "./protections.mjs";
+import { releaseStage, releaseState } from "./release-stage.mjs";
 import { EMAIL, MAIN, OWNER, REPO, VERSION, VERSION_FILES, compareVersions, hooksDir, isOfficialRemote, singleVersion } from "./rules.mjs";
 
 const run = (cmd, args, opts = {}) => String(execFileSync(cmd, args, { encoding: "utf8", stdio: ["ignore", "pipe", "inherit"], ...opts }) ?? "").trim();
@@ -56,32 +58,30 @@ if (drift.length) fail(`the GitHub protections changed, no release without them 
 
 const current = singleVersion();
 const remoteTag = !!run("git", ["ls-remote", "--tags", "origin", `refs/tags/${tag}`]);
-// Already published: only the channel branches may be left to move (a run stopped right after publishing).
-if (remoteTag && attempt("gh", ["release", "view", tag, "--repo", REPO]).status === 0) {
-  if (dryRun) console.log(`${tag} is already published: its channel branches would be checked.`);
-  else moveChannels(run("git", ["rev-parse", `${tag}^{commit}`]));
-  process.exit(0);
-}
-
-// Is the version PR already merged? Then resume at publishing.
+const state = releaseState(attempt("gh", ["release", "view", tag, "--repo", REPO, "--json", "isDraft"]));
+// The merged version PR, if any.
 const releaseCommit = run("git", ["log", `origin/${MAIN}`, "--format=%H %s"])
   .split("\n")
   .find((l) => new RegExp(`^\\w+ ${title.replace(/[.]/g, "\\.")}( \\(#\\d+\\))?$`).test(l))
   ?.split(" ")[0];
-let stage;
-if (releaseCommit) {
+const stage = releaseStage({ state, tagged: remoteTag, merged: !!releaseCommit });
+if (stage === "channels") {
+  if (dryRun) console.log(`${tag} is already published: its channel branches would be checked.`);
+  else moveChannels(run("git", ["rev-parse", `${tag}^{commit}`]));
+  process.exit(0);
+}
+if (stage === "publish") {
   if (remoteTag && run("git", ["rev-parse", `${tag}^{commit}`]) !== releaseCommit) fail(`tag ${tag} does not point to the "${title}" commit.`);
-  stage = "publish";
 } else {
   if (remoteTag) fail(`tag ${tag} already exists.`);
+  if (state === "draft") fail(`a draft of ${tag} is already on GitHub, and this script did not make it: publish or delete it first.`);
   if (compareVersions(version, current) <= 0) fail(`${version} is not newer than the current version ${current}.`);
   if (run("git", ["ls-remote", "--heads", "origin", branch])) fail(`branch ${branch} already exists on GitHub: a release is in progress (or close its PR).`);
-  stage = "prepare";
 }
 console.log(`${OWNER} · ${REPO} · ${current} → ${version}${beta ? " (beta)" : ""} · protections in place`);
 if (dryRun) {
   const moved = beta ? "beta" : "beta and stable";
-  console.log(stage === "prepare" ? `\nTo do: branch ${branch}, build, PR "${title}", CI, squash merge, tag ${tag}, release, move ${moved}.` : `\nTo do: build of ${releaseCommit.slice(0, 7)}, tag ${tag}, release, move ${moved}.`);
+  console.log(stage === "prepare" ? `\nTo do: branch ${branch}, build, PR "${title}", CI, squash merge, tag ${tag}, release, move ${moved}.` : `\nTo do: build of ${releaseCommit.slice(0, 7)}, tag ${tag}, release${state === "draft" ? " in place of the draft" : ""}, move ${moved}.`);
   process.exit(0);
 }
 
@@ -184,6 +184,8 @@ function publish(commit, built) {
   if (!remoteTag) run("git", ["push", "--quiet", "origin", `refs/tags/${tag}`], { stdio: "inherit" });
   const assets = readdirSync(OUT).map((f) => join(OUT, f));
   const notesArgs = notes ? ["--notes", notes] : ["--generate-notes"];
+  // Left by an upload cut short: only a resumed run gets here with a draft. The tag stays.
+  if (state === "draft") run("gh", ["release", "delete", tag, "--repo", REPO, "--yes"], { stdio: "inherit" });
   const channel = beta ? ["--prerelease", "--latest=false"] : ["--latest"];
   run("gh", ["release", "create", tag, ...assets, "--repo", REPO, "--verify-tag", "--title", `Better Harness ${version}`, ...channel, ...notesArgs], { stdio: "inherit" });
   console.log(`\n${tag} published${beta ? " as a beta" : ""}: https://github.com/${REPO}/releases/tag/${tag}`);

@@ -7,6 +7,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { test } from "node:test";
 import { analyze, commands, parse } from "../.claude/hooks/git-guard.mjs";
+import { releaseStage, releaseState } from "./release-stage.mjs";
 import { EMAIL, channelAccepts, checkBranch, checkIdentity, checkTitle, compareVersions, singleVersion } from "./rules.mjs";
 
 test("branch names", () => {
@@ -31,6 +32,20 @@ test("release channels", () => {
     assert.notEqual(analyze(cmd, "/repo", ctx), null, cmd);
   }
   assert.notEqual(analyze("git push", "/repo", { ...ctx, branch: () => "beta" }), null);
+});
+
+test("a release resumes where it stopped", () => {
+  const none = releaseState({ status: 1, stdout: "" });
+  const draft = releaseState({ status: 0, stdout: '{"isDraft":true}\n' });
+  const published = releaseState({ status: 0, stdout: '{"isDraft":false}\n' });
+  assert.deepEqual([none, draft, published], ["none", "draft", "published"]);
+
+  assert.equal(releaseStage({ state: none, tagged: false, merged: false }), "prepare");
+  assert.equal(releaseStage({ state: none, tagged: false, merged: true }), "publish");
+  assert.equal(releaseStage({ state: none, tagged: true, merged: true }), "publish");
+  // An upload cut short leaves a draft: the version is not out, the channels must not move.
+  assert.equal(releaseStage({ state: draft, tagged: true, merged: true }), "publish");
+  assert.equal(releaseStage({ state: published, tagged: true, merged: true }), "channels");
 });
 
 test("PR titles", () => {
