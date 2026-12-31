@@ -81,9 +81,6 @@ Better Harness ne remplace pas Claude Code : il le fait tourner. C'est le **CLI 
 
 Elle tourne à partir de **macOS 13 Ventura**, sur Apple Silicon et Intel. Ensuite elle se met à jour toute seule, et la signature de chaque mise à jour est vérifiée.
 
-> [!NOTE]
-> L'app montrée ici est la **0.4, en bêta**. La dernière version stable, la 0.3, est la précédente, avec une interface web. Pour passer de la 0.3 à la 0.4, active les bêtas dans ses réglages.
-
 ## Raccourcis
 
 | Action | Touches | Panneau | Touches |
