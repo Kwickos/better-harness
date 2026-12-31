@@ -5,10 +5,12 @@
 //! - at most `max_live` live processes; beyond that, or after `idle_minutes`
 //!   of inactivity, a session is suspended (process stopped, transparent
 //!   resume with `--resume`);
+//! - the Mac kept awake while a session works, let go as soon as none does;
 //! - kill of the whole process group (CLI + child MCP servers);
 //! - streamed text coalesced (≈25 sends/s max) and sent only for the
 //!   displayed session while the window is visible.
 
+use crate::engine::awake::Awake;
 use crate::engine::events::{McpStatus, SessionInfo, UiEvent};
 use crate::engine::i18n::tr;
 use crate::engine::protocol::{
@@ -37,6 +39,8 @@ const STDERR_LINES: usize = 40;
 const COMMANDS_TTL: Duration = Duration::from_secs(300);
 const COMMANDS_TIMEOUT: Duration = Duration::from_secs(25);
 const COMMAND_DESCRIPTION_MAX: usize = 400;
+/// The report of a background agent starts a turn right after the agent ends: the Mac must not doze off in between.
+const AWAKE_LINGER: Duration = Duration::from_secs(2);
 
 fn now_ms() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
@@ -64,6 +68,8 @@ struct PendingPerm {
     input: Value,
     suggestions: Option<Value>,
     tool_use_id: Option<String>,
+    /// The agent that asks; None = Claude.
+    agent: Option<String>,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -95,6 +101,8 @@ struct Session {
     unread: HashSet<String>,
     /// Questions on the side not answered yet: the process stays for them.
     asides: usize,
+    /// Agents in the background: they go on after the turn that started them.
+    agents: HashSet<String>,
     stopping: bool,
     last_active: Instant,
     last_active_ms: u64,
@@ -116,6 +124,7 @@ impl Session {
             busy: false,
             unread: HashSet::new(),
             asides: 0,
+            agents: HashSet::new(),
             stopping: false,
             last_active: Instant::now(),
             last_active_ms,
@@ -151,6 +160,19 @@ impl Session {
             last_active_ms: self.last_active_ms,
             pending_permissions: self.perms.len(),
         }
+    }
+
+    /// Whether something goes on without the user: Claude's turn, or an agent in the background.
+    fn working(&self) -> bool {
+        let asks = |agent: &String| self.perms.values().any(|p| p.agent.as_ref() == Some(agent));
+        // What an agent in the background asks for holds up only that agent.
+        let held = self.perms.values().any(|p| p.agent.as_ref().is_none_or(|a| !self.agents.contains(a)));
+        self.busy && !held || self.agents.iter().any(|a| !asks(a))
+    }
+
+    /// Whether its process can be stopped without losing anything.
+    fn resting(&self) -> bool {
+        self.proc.is_some() && !self.busy && self.asides == 0 && self.agents.is_empty() && self.perms.is_empty()
     }
 
     fn touch(&mut self) {
@@ -235,6 +257,8 @@ pub struct Hub {
     generation: AtomicU64,
     tells_reading: AtomicBool,
     req: AtomicU64,
+    /// A session or a setting changed: whether the Mac must stay awake is to be looked at again.
+    stirred: tokio::sync::Notify,
     pending: Mutex<HashMap<String, tokio::sync::oneshot::Sender<Result<Value, String>>>>,
 }
 
@@ -264,6 +288,7 @@ impl Hub {
             generation: AtomicU64::new(1),
             tells_reading: AtomicBool::new(false),
             req: AtomicU64::new(1),
+            stirred: tokio::sync::Notify::new(),
             pending: Mutex::new(HashMap::new()),
         })
     }
@@ -305,6 +330,7 @@ impl Hub {
     pub fn save_settings(&self, s: Settings) -> Result<(), String> {
         s.save(&self.config_dir.join("settings.json")).map_err(|e| e.to_string())?;
         *self.settings.lock().unwrap() = s;
+        self.stirred.notify_one();
         Ok(())
     }
 
@@ -315,6 +341,9 @@ impl Hub {
     }
 
     pub fn emit(&self, ev: UiEvent) {
+        if matches!(ev, UiEvent::SessionUpdate { .. } | UiEvent::SessionRemoved { .. }) {
+            self.stirred.notify_one();
+        }
         if let Some(ch) = &self.out.lock().unwrap().channel {
             let _ = ch.send(ev);
         }
@@ -520,7 +549,7 @@ impl Hub {
             let live = map.values().filter(|s| s.proc.is_some()).count();
             if live >= max_live {
                 map.values()
-                    .filter(|s| s.proc.is_some() && !s.busy && s.asides == 0 && s.perms.is_empty() && s.p.sid != sid)
+                    .filter(|s| s.resting() && s.p.sid != sid)
                     .min_by_key(|s| s.last_active)
                     .map(|s| s.p.sid.clone())
             } else {
@@ -711,6 +740,7 @@ impl Hub {
             }
             let was_busy = std::mem::take(&mut s.busy);
             s.unread.clear();
+            s.agents.clear();
             done_perms.extend(s.perms.drain().map(|(k, _)| k));
             let expected = std::mem::take(&mut s.stopping);
             if !expected && (code != Some(0) || was_busy) {
@@ -745,6 +775,7 @@ impl Hub {
             s.stopping = true;
             s.busy = false;
             s.unread.clear();
+            s.agents.clear();
             p
         };
         if !reason.is_empty() {
@@ -1062,13 +1093,33 @@ impl Hub {
                 .lock()
                 .unwrap()
                 .values()
-                .filter(|s| s.proc.is_some() && !s.busy && s.asides == 0 && s.perms.is_empty() && s.last_active.elapsed() > limit)
+                .filter(|s| s.resting() && s.last_active.elapsed() > limit)
                 .map(|s| s.p.sid.clone())
                 .collect();
             for v in victims {
                 self.suspend(&v, tr("inactivity", "inactivité"));
             }
         }
+    }
+
+    /// Keeps the Mac awake while a session works, if the user wants it.
+    pub async fn stay_awake(self: Arc<Self>) {
+        let mut held = None;
+        loop {
+            self.stirred.notified().await;
+            if held.is_some() && !self.working() {
+                tokio::time::sleep(AWAKE_LINGER).await;
+            }
+            let on = self.working() && self.settings.lock().unwrap().keep_awake;
+            if on != held.is_some() {
+                held = on.then(Awake::hold);
+                self.emit(UiEvent::Awake { on });
+            }
+        }
+    }
+
+    fn working(&self) -> bool {
+        self.sessions.lock().unwrap().values().any(Session::working)
     }
 
     // ---------- actions ----------
@@ -1430,15 +1481,17 @@ impl Hub {
                 "init" => {
                     let cli_id = v["session_id"].as_str().map(str::to_string);
                     let model = v["model"].as_str().unwrap_or("").to_string();
-                    let changed = {
-                        let mut map = self.sessions.lock().unwrap();
-                        match map.get_mut(sid) {
-                            Some(s) if s.p.cli_id != cli_id && cli_id.is_some() => {
+                    let changed = match self.sessions.lock().unwrap().get_mut(sid) {
+                        Some(s) => {
+                            // Each turn opens with it, those Claude starts by itself on an agent's report included.
+                            s.busy = s.proc.is_some();
+                            let new = cli_id.is_some() && s.p.cli_id != cli_id;
+                            if new {
                                 s.p.cli_id = cli_id;
-                                true
                             }
-                            _ => false,
+                            new
                         }
+                        None => false,
                     };
                     if changed {
                         self.persist();
@@ -1462,6 +1515,12 @@ impl Hub {
                     sid: sid.into(),
                     status: v["status"].as_str().map(str::to_string),
                 }),
+                "background_tasks_changed" => {
+                    if let Some(s) = self.sessions.lock().unwrap().get_mut(sid).filter(|s| s.proc.is_some()) {
+                        s.agents = agents_among(&v["tasks"]);
+                    }
+                    self.emit_session(sid);
+                }
                 "compact_boundary" => self.notice(Some(sid), "info", tr("Context compacted by the CLI.", "Contexte compacté par le CLI.")),
                 "api_retry" | "api_error" => {
                     let detail = one_line(&v.to_string(), 200);
@@ -1518,6 +1577,7 @@ impl Hub {
                                 input,
                                 suggestions,
                                 tool_use_id: req["tool_use_id"].as_str().map(str::to_string),
+                                agent: req["agent_id"].as_str().map(str::to_string),
                             },
                         );
                     }
@@ -1650,6 +1710,13 @@ fn kill_group(pid: u32, sig: i32) {
     }
 }
 
+/// The agents of a `background_tasks_changed`, which lists all that runs in the background (checked on
+/// CLI 2.1.358). Commands don't count as work: a dev server never ends.
+fn agents_among(tasks: &Value) -> HashSet<String> {
+    let agent = |t: &&Value| matches!(t["task_type"].as_str(), Some("local_agent" | "local_workflow"));
+    tasks.as_array().into_iter().flatten().filter(agent).filter_map(|t| t["task_id"].as_str().map(str::to_string)).collect()
+}
+
 /// A `synthetic` answer doesn't come from the model: the CLI says why it has none.
 fn aside_answer(v: &Value) -> Result<String, String> {
     match v["response"].as_str().map(str::trim).filter(|t| !t.is_empty()) {
@@ -1679,6 +1746,46 @@ async fn stop_process(p: Proc) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn session() -> Session {
+        let p = json!({ "sid": "s", "cwd": "/", "title": "", "permissionMode": "default" });
+        Session::new(serde_json::from_value(p).unwrap(), false)
+    }
+
+    fn ask(s: &mut Session, id: &str, agent: Option<&str>) {
+        s.perms.insert(id.into(), PendingPerm { site: None, input: Value::Null, suggestions: None, tool_use_id: None, agent: agent.map(str::to_string) });
+    }
+
+    #[test]
+    fn works_until_it_ends_or_waits_for_the_user() {
+        let mut s = session();
+        assert!(!s.working());
+        s.busy = true;
+        assert!(s.working());
+        // Claude asks, or an agent it waits for.
+        for agent in [None, Some("inline")] {
+            ask(&mut s, "p", agent);
+            assert!(!s.working(), "{agent:?}");
+            s.perms.clear();
+        }
+    }
+
+    #[test]
+    fn agents_in_the_background_are_work_too() {
+        let tasks = json!([{ "task_id": "a", "task_type": "local_agent" }, { "task_id": "b", "task_type": "local_agent" }, { "task_id": "server", "task_type": "local_bash" }]);
+        let mut s = session();
+        s.agents = agents_among(&tasks);
+        assert_eq!(s.agents, HashSet::from(["a".to_string(), "b".into()]));
+        assert!(s.working());
+        // One asks: the other goes on, then Claude does.
+        ask(&mut s, "p", Some("a"));
+        assert!(s.working());
+        s.agents.remove("b");
+        assert!(!s.working());
+        s.busy = true;
+        assert!(s.working());
+        assert!(agents_among(&json!([])).is_empty());
+    }
 
     #[test]
     fn reads_the_answer_on_the_side() {

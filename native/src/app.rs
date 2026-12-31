@@ -260,6 +260,8 @@ pub struct Shell {
     pub metrics: crate::engine::events::MetricsSnapshot,
     pub meter: Arc<crate::engine::metrics::Metrics>,
     pub cli: crate::engine::cli_updates::CliUpdateState,
+    /// The app keeps the Mac from falling asleep.
+    pub awake: bool,
     pub updates: Option<Arc<crate::engine::cli_updates::CliUpdates>>,
     pub release: crate::engine::updates::UpdateState,
     pub releases: Option<Arc<crate::engine::updates::Updates>>,
@@ -564,6 +566,7 @@ impl Shell {
             metrics: Default::default(),
             meter: Arc::new(crate::engine::metrics::Metrics::new()),
             cli: Default::default(),
+            awake: false,
             updates: None,
             release: Default::default(),
             releases: None,
@@ -1315,6 +1318,10 @@ impl Shell {
             }
             UiEvent::CliUpdate { state } => {
                 self.cli = state.clone();
+                return cx.notify();
+            }
+            UiEvent::Awake { on } => {
+                self.awake = *on;
                 return cx.notify();
             }
             UiEvent::Worktrees { .. } => {

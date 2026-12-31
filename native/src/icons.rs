@@ -21,7 +21,7 @@ solar![
     "a-arrow-down", "a-arrow-up", "app-window", "archive", "archive-restore", "arrow-down",
     "arrow-left", "arrow-right", "arrow-up", "at-sign", "bot", "camera", "check", "chevron-down",
     "chevron-left", "chevron-right", "chevron-up", "circle", "circle-alert", "circle-check",
-    "circle-stop", "circle-x", "close", "copy", "corner-down-right", "diff", "ellipsis",
+    "circle-stop", "circle-x", "close", "copy", "corner-down-right", "cup", "diff", "ellipsis",
     "external-link", "eye", "eye-off", "file", "file-check", "file-diff", "file-text", "folder",
     "folder-open", "folder-plus", "gallery", "gauge", "git-branch", "globe", "home", "info",
     "keyboard", "list", "list-todo", "message-circle-question-mark", "message-square", "monitor",

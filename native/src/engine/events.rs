@@ -227,6 +227,10 @@ pub enum UiEvent {
     CliUpdate {
         state: crate::engine::cli_updates::CliUpdateState,
     },
+    /// The app keeps the Mac awake, or lets it sleep again.
+    Awake {
+        on: bool,
+    },
     /// Claude uses one of the window's panes, as the user would: the window answers.
     Ask {
         sid: String,
