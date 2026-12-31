@@ -1521,6 +1521,11 @@ impl Hub {
                     }
                     self.emit_session(sid);
                 }
+                "task_started" | "task_notification" => {
+                    if let Some(ev) = agent_event(sid, &v) {
+                        self.emit(ev);
+                    }
+                }
                 "compact_boundary" => self.notice(Some(sid), "info", tr("Context compacted by the CLI.", "Contexte compacté par le CLI.")),
                 "api_retry" | "api_error" => {
                     let detail = one_line(&v.to_string(), 200);
@@ -1717,6 +1722,18 @@ fn agents_among(tasks: &Value) -> HashSet<String> {
     tasks.as_array().into_iter().flatten().filter(agent).filter_map(|t| t["task_id"].as_str().map(str::to_string)).collect()
 }
 
+/// The start or the end of an agent. An agent in the background gives its tool result as soon as it is
+/// launched: only its `task_notification` says it is over (checked on CLI 2.1.358). Commands send the same
+/// messages; the end of one doesn't say what it was, and matches no agent.
+fn agent_event(sid: &str, v: &Value) -> Option<UiEvent> {
+    let done = match v["subtype"].as_str()? {
+        "task_started" if v["task_type"] == "local_agent" => None,
+        "task_notification" => Some(v["status"] == "completed"),
+        _ => return None,
+    };
+    Some(UiEvent::Agent { sid: sid.into(), task: v["task_id"].as_str()?.into(), call: v["tool_use_id"].as_str().unwrap_or("").into(), done })
+}
+
 /// A `synthetic` answer doesn't come from the model: the CLI says why it has none.
 fn aside_answer(v: &Value) -> Result<String, String> {
     match v["response"].as_str().map(str::trim).filter(|t| !t.is_empty()) {
@@ -1785,6 +1802,17 @@ mod tests {
         s.busy = true;
         assert!(s.working());
         assert!(agents_among(&json!([])).is_empty());
+    }
+
+    #[test]
+    fn an_agent_is_over_when_its_task_is() {
+        let read = |v: Value| agent_event("s", &v).map(|ev| if let UiEvent::Agent { task, call, done, .. } = ev { (task, call, done) } else { panic!() });
+        let of = |done| Some(("t".to_string(), "c".to_string(), done));
+        assert_eq!(read(json!({ "subtype": "task_started", "task_type": "local_agent", "task_id": "t", "tool_use_id": "c", "is_backgrounded": true })), of(None));
+        assert_eq!(read(json!({ "subtype": "task_started", "task_type": "local_bash", "task_id": "t", "tool_use_id": "c" })), None);
+        for (status, ok) in [("completed", true), ("failed", false), ("stopped", false)] {
+            assert_eq!(read(json!({ "subtype": "task_notification", "task_id": "t", "tool_use_id": "c", "status": status })), of(Some(ok)));
+        }
     }
 
     #[test]

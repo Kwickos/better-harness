@@ -1,18 +1,63 @@
 //! What each agent of the conversation is at.
 
 use crate::app::*;
-use crate::convo::{Step, lasted, wording};
+use crate::convo::{Agent, Convo, Step, lasted, wording};
 use crate::engine::i18n::tr;
 use crate::ink::Ink;
-use crate::side::head;
+use crate::side::{Side, head};
 use crate::view::{Cx, fading, icon, spark, tool};
 use gpui_kit::*;
 use std::time::Instant;
+
+/// Agents named under the conversation; the pane has them all.
+const NAMED: usize = 4;
 
 fn said(s: &Step) -> String {
     let (verb, what) = wording(s);
     let what: String = what.lines().next().unwrap_or("").chars().take(38).collect();
     format!("{verb} {what}").trim().to_string()
+}
+
+/// What an agent at work is doing.
+fn doing(a: &Agent) -> String {
+    a.step().map(said).unwrap_or_else(|| tr("Getting started", "Se met en route").into())
+}
+
+fn since(t: Instant) -> String {
+    lasted(t.elapsed().as_millis() as u64)
+}
+
+/// Under the conversation as long as some are at work, the turn over or not. A click opens the pane.
+pub fn crew(c: &Convo, beat: usize, k: &Ink, cx: &mut Cx) -> Option<impl IntoElement + use<>> {
+    let all: Vec<_> = c.crew().collect();
+    let title = match all.len() {
+        0 => return None,
+        1 => tr("1 agent at work", "1 agent au travail").to_string(),
+        n => format!("{n} {}", tr("agents at work", "agents au travail")),
+    };
+    let more = all.len().saturating_sub(NAMED);
+    let (hover, row) = (k.fill_strong, || div().h(px(24.)).pl(px(23.)).flex().items_center().gap(px(10.)));
+    Some(
+        div()
+            .id("crew")
+            .test_support()
+            .px(px(14.))
+            .py(px(9.))
+            .rounded(px(14.))
+            .bg(k.fill)
+            .cursor_pointer()
+            .hover(move |s| s.bg(hover))
+            .active(|s| s.opacity(0.7))
+            .child(div().h(px(24.)).flex().items_center().gap(px(10.)).child(spark(beat, k.ink)).child(div().flex_1().font_weight(FontWeight::MEDIUM).child(title)).child(icon("chevron-right", 14., k.faint)))
+            .children(all.iter().take(NAMED).map(|a| {
+                row()
+                    .child(div().flex_none().max_w(relative(0.5)).text_color(k.soft).child(fading(a.mission.clone())))
+                    .child(div().flex_1().min_w_0().text_color(k.faint).child(fading(doing(a))))
+                    .child(div().flex_none().text_size(px(12.)).text_color(k.faint).child(since(a.started)))
+            }))
+            .children((more > 0).then(|| row().text_color(k.faint).child(format!("{} {more} {}", tr("and", "et"), if more > 1 { tr("more", "autres") } else { tr("more", "autre") }))))
+            .on_click(cx.listener(|s, _, w, cx| s.open_side(Side::Agents, w, cx))),
+    )
 }
 
 impl Shell {
@@ -39,7 +84,7 @@ impl Shell {
                 .child(div().flex_none().text_size(px(12.)).text_color(k.faint).child(time))
         };
         let busy = |on: bool| if on { spark(self.beat, k.ink).into_any_element() } else { icon("check", 14., k.faint).into_any_element() };
-        let time = |t: Option<Instant>| t.map(|t| lasted(t.elapsed().as_millis() as u64)).unwrap_or_default();
+        let time = |t: Option<Instant>| t.map(since).unwrap_or_default();
         div()
             .id("agents-pane")
             .test_support()
@@ -52,7 +97,7 @@ impl Shell {
                     let about = match a.done {
                         Some(true) => tr("Handed in its report", "A rendu son rapport").into(),
                         Some(false) => tr("Could not finish", "N'a pas pu finir").into(),
-                        None => a.steps.last().map(said).unwrap_or_else(|| tr("Getting started", "Se met en route").into()),
+                        None => doing(a),
                     };
                     let steps = match a.steps.len() {
                         0 => String::new(),
@@ -60,7 +105,8 @@ impl Shell {
                         n => format!("{n} {}", tr("steps", "étapes")),
                     };
                     let side = if a.done.is_none() { time(Some(a.started)) } else { steps };
-                    row(i + 1, a.mission.clone(), about, busy(a.done.is_none()), side)
+                    let mark = if a.done == Some(false) { icon("x", 14., k.removed).into_any_element() } else { busy(a.done.is_none()) };
+                    row(i + 1, a.mission.clone(), about, mark, side)
                 })),
             )
             .into_any_element()

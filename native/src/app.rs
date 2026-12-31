@@ -602,7 +602,7 @@ impl Shell {
         cx.spawn(async move |this, cx| loop {
             cx.background_executor().timer(Duration::from_millis(160)).await;
             let alive = this.update(cx, |this, cx| {
-                if this.convos.values().any(|c| c.started.is_some()) || this.sessions.iter().any(|s| s.state == "busy") || this.btw.values().any(crate::btw::Btw::waiting) {
+                if this.convos.values().any(|c| c.started.is_some() || c.crew().next().is_some()) || this.sessions.iter().any(|s| s.state == "busy") || this.btw.values().any(crate::btw::Btw::waiting) {
                     this.beat += 1;
                     cx.notify();
                 }
@@ -1292,6 +1292,9 @@ impl Shell {
                         (_, true) => drop(c.started.get_or_insert_with(Instant::now)),
                         _ => {}
                     }
+                    if !matches!(session.state.as_str(), "busy" | "ready") {
+                        c.lose_agents();
+                    }
                 }
                 if session.state != "busy" && self.hub.as_ref().is_some_and(|h| !h.expects(&session.sid)) {
                     let sid = session.sid.clone();
@@ -1348,6 +1351,7 @@ impl Shell {
             UiEvent::Delta { sid, .. }
             | UiEvent::Assistant { sid, .. }
             | UiEvent::ToolResult { sid, .. }
+            | UiEvent::Agent { sid, .. }
             | UiEvent::User { sid, .. }
             | UiEvent::Taken { sid, .. }
             | UiEvent::Permission { sid, .. }
