@@ -81,9 +81,6 @@ Better Harness doesn't replace Claude Code: it runs it. The **official `claude` 
 
 It runs on **macOS 13 Ventura** and later, on Apple Silicon and Intel. It then updates itself, and every update is checked against its signature.
 
-> [!NOTE]
-> The app shown here is **0.4, in beta**. The latest stable version, 0.3, is the previous one, with a web interface. To go from 0.3 to 0.4, turn on the betas in its settings.
-
 ## Shortcuts
 
 | Action | Keys | Pane | Keys |
