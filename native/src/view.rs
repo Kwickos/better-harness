@@ -165,6 +165,7 @@ impl Render for Shell {
         let beside = if self.sidebar_shown() { self.prefs.sidebar_width } else { 0. };
         let wide = ((all - beside) * self.prefs.side).round().min(all - beside - SHEET_MIN);
         self.sheet_width = all - beside - if side.is_some() { wide } else { 0. };
+        self.side_width = wide;
         let wide = px(wide);
         self.tend_pal(window, cx);
         COVERED.set(self.busy());
@@ -696,36 +697,58 @@ impl Shell {
 
     // ---------- conversation ----------
 
+    /// The one with this key: the `sid` of a conversation, or `sid/id` for one of its agents.
+    pub fn talk(&self, key: &str) -> Option<&Convo> {
+        match key.split_once('/') {
+            None => self.convos.get(key),
+            Some((sid, id)) => self.convos.get(sid)?.agents.iter().find(|a| a.id == id).map(|a| &a.talk),
+        }
+    }
+
+    fn talk_mut(&mut self, key: &str) -> Option<&mut Convo> {
+        match key.split_once('/') {
+            None => self.convos.get_mut(key),
+            Some((sid, id)) => self.convos.get_mut(sid)?.agents.iter_mut().find(|a| a.id == id).map(|a| &mut a.talk),
+        }
+    }
+
+    /// The rows of a conversation, and the way back to the last one.
+    pub fn sheet(&self, key: SharedString, k: &Ink, cx: &mut Cx) -> Div {
+        let sheet = div().relative().flex_1().min_h_0();
+        let Some(c) = self.talk(&key) else { return sheet };
+        // One of an agent goes down to the corners of its pane.
+        let (k, at, aside) = (*k, key.clone(), key.contains('/'));
+        // The list lays its items out itself: the column needs a parent to be centered in.
+        let rows = list(c.list.clone(), cx.processor(move |this: &mut Shell, ix: usize, _, cx| div().w_full().child(this.row(&at, ix, &k, cx)).into_any_element())).size_full();
+        let fade = |angle: f32| div().absolute().left_0().right_0().h(px(20.)).bg(linear_gradient(angle, linear_color_stop(k.panel, 0.), linear_color_stop(k.panel.opacity(0.), 1.)));
+        sheet.child(rows).when(self.prefs.sheet == 0., |d| d.child(fade(180.).top_0()).child(fade(0.).bottom_0().when(aside, |d| d.rounded_b(px(12.))))).when(behind(c), |d| {
+            let (end, end_in) = if aside { ("agent-to-end", "agent-to-end-in") } else { ("to-end", "to-end-in") };
+            d.child(
+                div().absolute().bottom(px(12.)).left_0().right_0().flex().justify_center().child(enter(div().child(
+                    div().id(end).test_support().size(px(32.)).flex().items_center().justify_center().rounded_full().bg(k.card).border_1().border_color(k.line).shadow(lift(&k)).cursor_pointer().child(icon("arrow-down", 15., k.ink)).on_click(cx.listener(move |s, _, _, cx| {
+                        if let Some(c) = s.talk(&key) {
+                            c.list.set_follow_mode(FollowMode::Tail);
+                            c.list.scroll_to_end();
+                        }
+                        cx.notify();
+                    }))), end_in, 8.)),
+            )
+        })
+    }
+
     fn conversation(&self, sid: &str, k: &Ink, cx: &mut Cx) -> impl IntoElement + use<> {
         let Some(c) = self.convos.get(sid) else { return div().flex_1().into_any_element() };
-        let key: SharedString = sid.to_string().into();
         let k = *k;
-        // The list lays its items out itself: the column needs a parent to be centered in.
-        let rows = list(c.list.clone(), cx.processor(move |this: &mut Shell, ix: usize, _, cx| div().w_full().child(this.row(&key, ix, &k, cx)).into_any_element())).size_full();
-        let behind = behind(c);
+        let sheet = self.sheet(sid.to_string().into(), &k, cx);
         let find = self.find_view(&k, cx);
         let btw = self.btw_view(sid, &k, cx);
         let rail = self.rail(c, &k, cx);
-        let fade = |angle: f32| div().absolute().left_0().right_0().h(px(20.)).bg(linear_gradient(angle, linear_color_stop(k.panel, 0.), linear_color_stop(k.panel.opacity(0.), 1.)));
         div()
             .flex_1()
             .min_h_0()
             .flex()
             .flex_col()
-            .child(div().relative().flex_1().min_h_0().child(rows).when(self.prefs.sheet == 0., |d| d.child(fade(180.).top_0()).child(fade(0.).bottom_0())).when(behind, |d| {
-                d.child(
-                    div().absolute().bottom(px(12.)).left_0().right_0().flex().justify_center().child(enter(div().child(
-                        div().id("to-end").test_support().size(px(32.)).flex().items_center().justify_center().rounded_full().bg(k.card).border_1().border_color(k.line).shadow(lift(&k)).cursor_pointer().child(icon("arrow-down", 15., k.ink)).on_click(cx.listener(|s, _, _, cx| {
-                            if let Page::Convo(sid) = &s.page {
-                                if let Some(c) = s.convos.get(sid) {
-                                    c.list.set_follow_mode(FollowMode::Tail);
-                                    c.list.scroll_to_end();
-                                }
-                            }
-                            cx.notify();
-                        }))), "to-end-in", 8.)),
-                )
-            }).children(rail).children(find).children(btw))
+            .child(sheet.children(rail).children(find).children(btw))
             .child(column().flex_none().pb(px(16.)).child(
                 div()
                     .relative()
@@ -736,16 +759,18 @@ impl Shell {
     }
 
     fn row(&mut self, sid: &SharedString, ix: usize, k: &Ink, cx: &mut Cx) -> AnyElement {
-        let since = self.convos.get(sid.as_ref()).and_then(|c| c.fresh).filter(|f| f.0 == ix).map(|f| f.1);
-        let found = self.find.as_ref().and_then(|f| f.row()) == Some(ix);
+        let since = self.talk(sid).and_then(|c| c.fresh).filter(|f| f.0 == ix).map(|f| f.1);
+        let found = self.find.as_ref().and_then(|f| f.row()) == Some(ix) && self.page_key() == **sid;
         let row = self.row_body(sid, ix, k, cx);
         enter_if(div().w_full().when(found, |d| d.bg(k.signal.opacity(0.07))).child(row), since, SharedString::from(format!("{sid}-{ix}-in")), 8.)
     }
 
     fn row_body(&mut self, sid: &SharedString, ix: usize, k: &Ink, cx: &mut Cx) -> AnyElement {
         let size = px(self.prefs.text);
-        let (beat, room) = (self.beat, self.pal_room());
-        let Some(c) = self.convos.get(sid.as_ref()) else { return div().into_any_element() };
+        let aside = sid.contains('/');
+        // The character stands under the main one only.
+        let (beat, room, wide) = if aside { (self.beat, 44., self.side_width) } else { (self.beat, self.pal_room(), self.sheet_width) };
+        let Some(c) = self.talk(sid) else { return div().into_any_element() };
         let id = |what: &str| SharedString::from(format!("{sid}-{ix}-{what}"));
         let Some(row) = c.rows.get(ix) else { return tail(c, sid, size, beat, room, k, cx).into_any_element() };
         match row {
@@ -754,7 +779,7 @@ impl Shell {
                 .pb(px(14.))
                 .flex()
                 .justify_end()
-                .child(div().max_w(relative(0.82)).px(px(14.)).py(px(9.)).rounded(px(16.)).bg(k.fill_strong).text_size(size).line_height(relative(1.5)).child(TextView::markdown(id("user"), escape(text)).selectable(true)))
+                .child(div().max_w(relative(0.82)).px(px(14.)).py(px(9.)).rounded(px(16.)).bg(k.fill_strong).text_size(size).line_height(relative(1.5)).child(TextView::markdown(id("user"), if aside { text.clone() } else { escape(text).into() }).selectable(true)))
                 .into_any_element(),
             Row::Text(text) => column()
                 .py(px(7.))
@@ -792,7 +817,7 @@ impl Shell {
                 let paths: Vec<_> = pictures.iter().map(|f| (*f).clone()).collect();
                 // Known size: the page doesn't jump when the pictures arrive.
                 let sizes: Vec<_> = pictures.iter().map(|f| (f.width.unwrap_or(1200) as f32, f.height.unwrap_or(800) as f32)).collect();
-                let rows = crate::preview::arrange(&sizes, asked, (self.sheet_width.min(COLUMN) - 62.).max(200.));
+                let rows = crate::preview::arrange(&sizes, asked, (wide.min(COLUMN) - 62.).max(200.));
                 let mut n = 0;
                 column()
                     .py(px(10.))
@@ -837,7 +862,7 @@ impl Shell {
                     .into_any_element()
             }
             Row::Next { recap, ask, buttons } => {
-                let live = c.is_last_turn(ix) && c.started.is_none();
+                let live = c.is_last_turn(ix) && c.started.is_none() && !aside;
                 column()
                     .py(px(12.))
                     .child(
@@ -948,7 +973,7 @@ impl Shell {
             .children(all.into_iter().skip(more).enumerate().map(|(i, el)| {
                 // The older ones fade away.
                 let left = if more > 0 { 0.35 + 0.65 * ((i + 1) as f32 / n as f32) } else { 1. };
-                let since = self.convos.get(sid.as_ref()).and_then(|c| c.moved).filter(|_| i + 1 == n);
+                let since = self.talk(sid).and_then(|c| c.moved).filter(|_| i + 1 == n);
                 div().opacity(left).child(enter_if(div().child(el), since, id(&format!("in{}", more + i)), 8.))
             }))
             .into_any_element()
@@ -968,7 +993,8 @@ impl Shell {
         let sheet = |what: &str| self.boxed(key(what)).max_h(px(300.)).p(px(10.)).rounded(px(8.)).bg(k.fill).font_family(MONO).text_size(px(11.5)).line_height(px(18.));
         let (plus, minus) = edit_size(s);
         let count = |sign: &str, n: usize, color: Hsla| div().flex_none().text_size(px(11.5)).text_color(color).child(format!("{sign}{n}"));
-        let file = s.file();
+        let agent = self.convos.get(sid.as_ref()).is_some_and(|c| c.agents.iter().any(|a| a.id == s.id));
+        let link = if agent { Some(s.id.clone()) } else { s.file() };
         let since = self.unfolding.as_ref().filter(|u| u.0 == key("step").as_ref()).map(|u| u.1);
         div()
             .child(
@@ -986,9 +1012,9 @@ impl Shell {
                     .when(!threaded, |d| d.hover(move |s| s.bg(hover)))
                     .child(div().flex_none().when(threaded, |d| d.size(px(18.)).flex().items_center().justify_center().bg(k.card)).child(icon(step_icon(&s.name), 14., k.dim)))
                     .child(div().flex_none().text_color(k.dim).child(verb))
-                    .child(match file {
-                        // The file itself is one click away.
-                        Some(path) => div()
+                    .child(match link {
+                        // The file itself, or the agent, is one click away.
+                        Some(link) => div()
                             .id(key("open"))
                             .test_support()
                             .min_w_0()
@@ -999,7 +1025,7 @@ impl Shell {
                             .child(fading(what))
                             .on_click(cx.listener(move |s, _, w, cx| {
                                 cx.stop_propagation();
-                                s.show_file(&path, w, cx);
+                                if agent { s.open_agent(Some(link.clone()), w, cx) } else { s.show_file(&link, w, cx) }
                             }))
                             .into_any_element(),
                         // Nothing to add: no room is left for it either.
@@ -1040,7 +1066,7 @@ impl Shell {
     fn toggle(&self, sid: &SharedString, ix: usize, step: Option<(usize, usize)>, cx: &Cx) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static {
         let sid = sid.to_string();
         cx.listener(move |s, _, _, cx| {
-            let Some(c) = s.convos.get_mut(&sid) else { return };
+            let Some(c) = s.talk_mut(&sid) else { return };
             if let Some(Row::Turn { rows, open, .. }) = c.rows.get_mut(ix) {
                 match step {
                     None => *open = !*open,

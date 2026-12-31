@@ -1731,7 +1731,9 @@ fn agent_event(sid: &str, v: &Value) -> Option<UiEvent> {
         "task_notification" => Some(v["status"] == "completed"),
         _ => return None,
     };
-    Some(UiEvent::Agent { sid: sid.into(), task: v["task_id"].as_str()?.into(), call: v["tool_use_id"].as_str().unwrap_or("").into(), done })
+    // Stopped, it has none: the summary is then the name of its mission.
+    let report = v["summary"].as_str().filter(|_| done == Some(true)).map(str::to_string);
+    Some(UiEvent::Agent { sid: sid.into(), task: v["task_id"].as_str()?.into(), call: v["tool_use_id"].as_str().unwrap_or("").into(), done, report })
 }
 
 /// A `synthetic` answer doesn't come from the model: the CLI says why it has none.
@@ -1806,12 +1808,12 @@ mod tests {
 
     #[test]
     fn an_agent_is_over_when_its_task_is() {
-        let read = |v: Value| agent_event("s", &v).map(|ev| if let UiEvent::Agent { task, call, done, .. } = ev { (task, call, done) } else { panic!() });
-        let of = |done| Some(("t".to_string(), "c".to_string(), done));
+        let read = |v: Value| agent_event("s", &v).map(|ev| if let UiEvent::Agent { task, call, done, report, .. } = ev { (task, call, done, report) } else { panic!() });
+        let of = |done| Some(("t".to_string(), "c".to_string(), done, (done == Some(true)).then(|| "All good.".to_string())));
         assert_eq!(read(json!({ "subtype": "task_started", "task_type": "local_agent", "task_id": "t", "tool_use_id": "c", "is_backgrounded": true })), of(None));
         assert_eq!(read(json!({ "subtype": "task_started", "task_type": "local_bash", "task_id": "t", "tool_use_id": "c" })), None);
         for (status, ok) in [("completed", true), ("failed", false), ("stopped", false)] {
-            assert_eq!(read(json!({ "subtype": "task_notification", "task_id": "t", "tool_use_id": "c", "status": status })), of(Some(ok)));
+            assert_eq!(read(json!({ "subtype": "task_notification", "task_id": "t", "tool_use_id": "c", "status": status, "summary": "All good." })), of(Some(ok)));
         }
     }
 

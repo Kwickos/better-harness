@@ -130,6 +130,8 @@ pub enum UiEvent {
         /// The tool call that started it, or woke it up.
         call: String,
         done: Option<bool>,
+        /// Its last words. For an agent Claude waits for, they come nowhere else.
+        report: Option<String>,
     },
     User {
         sid: String,

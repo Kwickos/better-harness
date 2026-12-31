@@ -75,11 +75,19 @@ fn done(sid: &str, id: &str, text: &str) -> UiEvent {
 }
 
 fn agent(sid: &str, id: &str, done: Option<bool>) -> UiEvent {
-    UiEvent::Agent { sid: sid.into(), task: id.into(), call: id.into(), done }
+    UiEvent::Agent { sid: sid.into(), task: id.into(), call: id.into(), done, report: None }
+}
+/// What an agent writes.
+fn agent_say(sid: &str, agent: &str, text: &str) -> UiEvent {
+    UiEvent::Assistant { sid: sid.into(), id: "m".into(), parent: Some(agent.into()), blocks: vec![Block::Text { text: text.into() }] }
+}
+fn agent_done(sid: &str, agent: &str, id: &str, text: &str) -> UiEvent {
+    UiEvent::ToolResult { sid: sid.into(), tool_use_id: id.into(), parent: Some(agent.into()), is_error: false, text: text.into(), truncated: false, artifact: None }
 }
 /// A step of an agent.
 fn agent_step(sid: &str, agent: &str, id: &str, name: &str, summary: &str) -> UiEvent {
-    UiEvent::Assistant { sid: sid.into(), id: "m".into(), parent: Some(agent.into()), blocks: vec![Block::Tool { id: id.into(), name: name.into(), summary: summary.into(), input: "{}".into() }] }
+    let input = if name == "Read" { json!({ "file_path": summary }) } else { json!({ "pattern": summary }) };
+    UiEvent::Assistant { sid: sid.into(), id: "m".into(), parent: Some(agent.into()), blocks: vec![Block::Tool { id: id.into(), name: name.into(), summary: summary.into(), input: input.to_string() }] }
 }
 
 pub const ASIDE: &str = "C'est `src/composer.rs`. Je l'ai choisi parce que le champ et son bouton d'envoi y sont tous les deux.";
@@ -97,12 +105,13 @@ pub fn reply(sid: String, cx: &mut Context<Shell>) {
         v.push((500, done(&s, "t1", "pub struct Composer {\n    busy: bool,\n}")));
         v.push((100, tool(&s, "t2", "Grep", "queue.push", json!({ "pattern": "queue.push" }))));
         v.push((400, done(&s, "t2", "src/hub.rs:88")));
-        for (id, mission) in [("a1", "Relire la file d'attente"), ("a2", "Chercher les tests qui manquent")] {
-            v.push((100, tool(&s, id, "Agent", mission, json!({ "description": mission, "model": "haiku" }))));
+        for (id, mission, prompt) in [("a1", "Relire la file d'attente", "Relis `src/hub.rs` et dis-moi si un message envoyé pendant une réponse peut se perdre. Ne change rien."), ("a2", "Chercher les tests qui manquent", "Cherche ce que les tests du champ de saisie ne couvrent pas encore.")] {
+            v.push((100, tool(&s, id, "Agent", mission, json!({ "description": mission, "prompt": prompt, "model": "haiku" }))));
             v.push((10, agent(&s, id, None)));
             v.push((10, done(&s, id, "Async agent launched successfully.")));
         }
-        v.push((300, agent_step(&s, "a1", "s1", "Read", "/src/hub.rs")));
+        v.push((200, agent_say(&s, "a1", "Je lis la file, puis je cherche qui la vide.")));
+        v.push((100, agent_step(&s, "a1", "s1", "Read", "/src/hub.rs")));
         v.push((200, agent_step(&s, "a2", "s2", "Grep", "#[test]")));
         v.push((100, tool(&s, "t3", "Bash", "cd /private/tmp/projets/better-harness && cargo check", json!({ "command": "cd /private/tmp/projets/better-harness && cargo check", "description": "Vérifier que le projet compile" }))));
         v.push((900, done(&s, "t3", "Finished `dev` profile in 0.84s")));
@@ -147,8 +156,13 @@ pub fn answered(s: &mut Shell, sid: String, cx: &mut Context<Shell>) {
             (200, say(&s, Block::Text { text: "Le champ garde maintenant les messages envoyés pendant une réponse, et le modèle se choisit juste en dessous.".into() })),
             (100, UiEvent::Result { sid: s.clone(), is_error: false, subtype: "success".into(), text: None, duration_ms: 1, cost_usd: 0., turns: 1, input_tokens: 0, output_tokens: 0 }),
             // The agents go on without Claude.
-            (4000, agent_step(&s, "a2", "s3", "Read", "/src/composer.rs")),
-            (4000, agent(&s, "a1", Some(true))),
+            (1500, agent_done(&s, "a1", "s1", "fn next(&mut self) -> Option<String> {\n    self.queue.pop()\n}")),
+            (100, agent_step(&s, "a1", "s4", "Grep", "queue.pop")),
+            (1200, agent_done(&s, "a2", "s2", "src/hub.rs:140\nsrc/hub.rs:166")),
+            (100, agent_step(&s, "a2", "s3", "Read", "/src/composer.rs")),
+            (3000, agent_done(&s, "a1", "s4", "src/hub.rs:91")),
+            (2000, agent_say(&s, "a1", "Aucun message ne se perd, mais ils partent **dans le désordre** : `queue.pop()` prend le dernier arrivé.\n\n- `src/hub.rs:91` devrait prendre le premier, avec `remove(0)`.\n- Le reste de la file est bon.")),
+            (100, agent(&s, "a1", Some(true))),
             (4000, agent(&s, "a2", Some(true))),
         ]
     });
