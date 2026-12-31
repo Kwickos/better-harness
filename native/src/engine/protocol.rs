@@ -11,9 +11,9 @@ pub const TOOL_RESULT_MAX: usize = 6_000;
 pub const TOOL_INPUT_MAX: usize = 4_000;
 const EDIT_INPUT_MAX: usize = 32_000;
 
-/// Diff, question, plan or attached files: the UI reads these inputs, they must stay complete JSON.
+/// Diff, question, plan, attached files or words to an agent: the UI reads these inputs, they must stay complete JSON.
 pub fn tool_input_max(tool: &str) -> usize {
-    if matches!(tool, "Edit" | "MultiEdit" | "Write" | "NotebookEdit" | "AskUserQuestion" | "ExitPlanMode" | crate::engine::files_tool::TOOL | crate::engine::next_step::TOOL) {
+    if matches!(tool, "Edit" | "MultiEdit" | "Write" | "NotebookEdit" | "AskUserQuestion" | "ExitPlanMode" | "Task" | "Agent" | "SendMessage" | crate::engine::files_tool::TOOL | crate::engine::next_step::TOOL) {
         EDIT_INPUT_MAX
     } else {
         TOOL_INPUT_MAX

@@ -57,28 +57,69 @@ pub struct Perm {
     pub picked: Vec<Vec<String>>,
 }
 
-/// One of the Claudes at work: a subagent, or the main one (`id` empty).
+/// A subagent of the conversation.
 pub struct Agent {
     pub id: String,
     /// Its task in the CLI, which then says when it is over. Empty: its tool result does.
     task: String,
     pub mission: String,
-    /// What it did, the last one being what it does.
-    pub steps: Vec<Step>,
     pub done: Option<bool>,
-    pub started: Instant,
+    /// What it was asked, what it does and what it answers, shown like any conversation.
+    pub talk: Convo,
 }
 
 impl Agent {
+    fn new(b: &Block, cwd: &str) -> Option<Self> {
+        let Block::Tool { id, name, summary, input } = b else { return None };
+        if !matches!(name.as_str(), "Task" | "Agent") {
+            return None;
+        }
+        let mut a = Self { id: id.clone(), task: String::new(), mission: summary.clone(), done: None, talk: Convo::new(cwd.into()) };
+        a.begin(told(input, "prompt"));
+        Some(a)
+    }
+
+    /// Started, or woken up, with these words.
+    fn begin(&mut self, words: Option<String>) {
+        self.done = None;
+        self.talk.started = Some(Instant::now());
+        if let Some(words) = words {
+            self.talk.push(Row::User(words.into()));
+        }
+    }
+
+    fn end(&mut self, ok: bool, report: Option<String>) {
+        if self.done.replace(ok).is_some() {
+            return;
+        }
+        let ms = self.talk.started.map_or(0, |t| t.elapsed().as_millis() as u64);
+        self.talk.settle();
+        // Said already, unless Claude waited for it.
+        let said = self.talk.rows[self.talk.start()..].iter().any(|r| matches!(r, Row::Text(_)));
+        if let Some(text) = report.filter(|_| !said) {
+            self.talk.block(Block::Text { text });
+        }
+        self.talk.close(ms);
+        self.talk.tail_changed();
+    }
+
     /// The step it is at, or the last one while it thinks about the next.
     pub fn step(&self) -> Option<&Step> {
-        self.steps.iter().rev().find(|s| s.result.is_none()).or(self.steps.last())
+        self.talk.steps().rev().find(|s| s.result.is_none()).or(self.talk.steps().last())
     }
+}
+
+/// What Claude tells an agent, in the input of its tool.
+fn told(input: &str, field: &str) -> Option<String> {
+    let v: serde_json::Value = serde_json::from_str(input).ok()?;
+    v[field].as_str().map(str::trim).filter(|t| !t.is_empty()).map(str::to_string)
 }
 
 pub struct Convo {
     pub cwd: String,
     pub agents: Vec<Agent>,
+    /// The one its pane is open on, rather than on all of them.
+    pub agent: Option<String>,
     pub artifacts: Vec<ArtifactRef>,
     /// The row that just came in, for its entrance.
     pub fresh: Option<(usize, Instant)>,
@@ -105,7 +146,7 @@ impl Convo {
     pub fn new(cwd: String) -> Self {
         let list = ListState::new(1, ListAlignment::Top, px(600.));
         list.set_follow_mode(FollowMode::Tail);
-        Self { cwd, agents: vec![], artifacts: vec![], fresh: None, moved: None, past: false, rows: vec![], list, live: String::new(), thinking: false, started: None, stopped: false, waiting: vec![], perms: vec![], draft: "".into(), unread: false }
+        Self { cwd, agents: vec![], agent: None, artifacts: vec![], fresh: None, moved: None, past: false, rows: vec![], list, live: String::new(), thinking: false, started: None, stopped: false, waiting: vec![], perms: vec![], draft: "".into(), unread: false }
     }
 
     pub fn replay(cwd: String, events: Vec<UiEvent>) -> Self {
@@ -215,6 +256,12 @@ impl Convo {
         })
     }
 
+    /// Every step so far, in order.
+    pub fn steps(&self) -> impl DoubleEndedIterator<Item = &Step> {
+        let rows = self.rows.iter().filter_map(|r| if let Row::Turn { rows, .. } = r { Some(rows) } else { None }).flatten();
+        rows.filter_map(|r| if let Row::Work { steps, .. } = r { Some(steps) } else { None }).flatten()
+    }
+
     /// The step running now, for the tail.
     pub fn running(&self) -> Option<&Step> {
         let Row::Turn { rows, .. } = &self.rows[self.turn_at()?] else { return None };
@@ -231,21 +278,42 @@ impl Convo {
 
     /// The process is gone, and its agents with it.
     pub fn lose_agents(&mut self) {
-        for a in self.agents.iter_mut().filter(|a| a.done.is_none()) {
-            a.done = Some(false);
+        for a in &mut self.agents {
+            if a.done.is_none() {
+                a.end(false, None);
+            }
         }
         self.tail_changed();
     }
 
+    fn say(&mut self, blocks: Vec<Block>) {
+        self.live.clear();
+        for b in blocks {
+            self.block(b);
+        }
+        self.tail_changed();
+    }
+
+    fn answer(&mut self, id: &str, text: String, is_error: bool) {
+        if let Some((ix, step)) = self.step_mut(id) {
+            step.result = Some((text, is_error));
+            self.changed(ix);
+            self.tail_changed();
+        }
+    }
+
     pub fn apply(&mut self, ev: UiEvent) {
         match ev {
-            UiEvent::Agent { task, call, done, .. } => {
+            UiEvent::Agent { task, call, done, report, .. } => {
+                let message = self.steps().rev().find(|s| s.id == call).and_then(|s| told(&s.input, "message"));
                 let Some(a) = self.agents.iter_mut().find(|a| a.task == task || a.id == call) else { return };
-                // Woken up by a message, it starts over.
-                if done.is_none() && a.done.is_some() {
-                    a.started = Instant::now();
+                a.task = task;
+                match done {
+                    Some(ok) => a.end(ok, report),
+                    // Woken up by a message, it starts over.
+                    None if a.done.is_some() => a.begin(message),
+                    None => {}
                 }
-                (a.task, a.done) = (task, done);
                 self.tail_changed();
             }
             UiEvent::User { text, .. } => self.push(Row::User(text.trim().to_string().into())),
@@ -265,26 +333,26 @@ impl Convo {
                 self.tail_changed();
             }
             UiEvent::Assistant { parent: Some(parent), blocks, .. } => {
-                let n = blocks.iter().filter(|b| matches!(b, Block::Tool { .. })).count();
-                if let Some(a) = self.agents.iter_mut().find(|a| a.id == parent) {
-                    a.steps.extend(blocks.into_iter().filter_map(Step::new));
-                }
+                let Some(a) = self.agents.iter_mut().find(|a| a.id == parent) else { return };
+                a.talk.say(blocks);
+                let n = a.talk.steps().count();
                 if let Some((ix, step)) = self.step_mut(&parent) {
-                    step.sub += n;
+                    step.sub = n;
                     self.changed(ix);
                 }
             }
             UiEvent::Assistant { blocks, .. } => {
-                self.live.clear();
-                for b in blocks {
-                    self.block(b);
+                if !self.past {
+                    self.agents.extend(blocks.iter().filter_map(|b| Agent::new(b, &self.cwd)));
                 }
-                self.tail_changed();
+                self.say(blocks);
             }
-            UiEvent::ToolResult { tool_use_id, parent: Some(parent), is_error, .. } => {
-                let steps = self.agents.iter_mut().find(|a| a.id == parent).map(|a| &mut a.steps);
-                if let Some(s) = steps.and_then(|s| s.iter_mut().find(|s| s.id == tool_use_id)) {
-                    s.result = Some((String::new(), is_error));
+            UiEvent::ToolResult { tool_use_id, parent: Some(parent), is_error, text, artifact, .. } => {
+                let Some(a) = self.agents.iter_mut().find(|a| a.id == parent) else { return };
+                a.talk.answer(&tool_use_id, text, is_error);
+                if let Some(page) = artifact {
+                    a.talk.publish(page.clone());
+                    self.keep(page);
                 }
             }
             UiEvent::ToolResult { tool_use_id, parent: None, is_error, text, artifact, .. } => {
@@ -292,13 +360,9 @@ impl Convo {
                     self.publish(page);
                 }
                 if let Some(a) = self.agents.iter_mut().find(|a| a.id == tool_use_id && a.task.is_empty()) {
-                    a.done = Some(!is_error);
+                    a.end(!is_error, None);
                 }
-                if let Some((ix, step)) = self.step_mut(&tool_use_id) {
-                    step.result = Some((text, is_error));
-                    self.changed(ix);
-                    self.tail_changed();
-                }
+                self.answer(&tool_use_id, text, is_error);
             }
             UiEvent::Permission { request_id, tool_name, description, input, can_always, .. } => {
                 let picked = questions(&tool_name, &input).iter().map(|_| vec![]).collect();
@@ -315,7 +379,7 @@ impl Convo {
                     self.started = Some(Instant::now());
                 }
                 for a in self.agents.iter_mut().filter(|a| a.task.is_empty()) {
-                    a.done.get_or_insert(true);
+                    a.end(true, None);
                 }
                 let stopped = std::mem::take(&mut self.stopped);
                 if is_error && !stopped {
@@ -332,12 +396,17 @@ impl Convo {
         }
     }
 
-    fn publish(&mut self, page: ArtifactRef) {
+    /// The pane has every page, the ones of the agents too.
+    fn keep(&mut self, page: ArtifactRef) {
         match self.artifacts.iter_mut().find(|a| a.url == page.url) {
             // Published again: the address stays, what is missing is kept.
-            Some(a) => *a = ArtifactRef { title: page.title.clone().or(a.title.take()), path: page.path.clone().or(a.path.take()), url: page.url.clone() },
-            None => self.artifacts.push(page.clone()),
+            Some(a) => *a = ArtifactRef { title: page.title.clone().or(a.title.take()), path: page.path.clone().or(a.path.take()), url: page.url },
+            None => self.artifacts.push(page),
         }
+    }
+
+    fn publish(&mut self, page: ArtifactRef) {
+        self.keep(page.clone());
         let start = self.start();
         if !self.rows[start..].iter().any(|r| matches!(r, Row::Page(p) if p.url == page.url)) {
             self.push(Row::Page(page));
@@ -385,9 +454,6 @@ impl Convo {
             tool => {
                 let past = self.past;
                 let Some(step) = Step::new(tool) else { return };
-                if !past && matches!(step.name.as_str(), "Task" | "Agent") {
-                    self.agents.push(Agent { id: step.id.clone(), task: String::new(), mission: step.summary.clone(), steps: vec![], done: None, started: Instant::now() });
-                }
                 if !past {
                     self.moved = Some(Instant::now());
                 }
@@ -546,7 +612,11 @@ const PATIENCE: Duration = Duration::from_millis(1500);
 
 /// Does showing this event need the disk?
 pub fn names_files(ev: &UiEvent) -> bool {
-    let UiEvent::Assistant { parent: None, blocks, .. } = ev else { return false };
+    let blocks = match ev {
+        UiEvent::Assistant { blocks, .. } => blocks,
+        UiEvent::Agent { report: Some(text), .. } => return text.contains('`'),
+        _ => return false,
+    };
     blocks.iter().any(|b| match b {
         Block::Text { text } => text.contains('`'),
         Block::Tool { name, .. } => name == files_tool::TOOL,
@@ -560,6 +630,9 @@ pub async fn prepare(cwd: String, events: Vec<UiEvent>) -> Vec<UiEvent> {
     let mut ready = events.clone();
     let looked = rt::spawn_blocking(move || {
         for ev in ready.iter_mut().filter(|e| names_files(e)) {
+            if let UiEvent::Agent { report: Some(text), .. } = ev {
+                *text = link_files(&cwd, text);
+            }
             let UiEvent::Assistant { blocks, .. } = ev else { continue };
             for b in blocks {
                 match b {
@@ -746,7 +819,7 @@ mod tests {
     }
 
     fn agent(c: &mut Convo, task: &str, call: &str, done: Option<bool>) {
-        c.apply(UiEvent::Agent { sid: "s".into(), task: task.into(), call: call.into(), done });
+        c.apply(UiEvent::Agent { sid: "s".into(), task: task.into(), call: call.into(), done, report: done.map(|_| "Report.".into()) });
     }
     fn result(c: &mut Convo, id: &str, parent: Option<&str>) {
         c.apply(UiEvent::ToolResult { sid: "s".into(), tool_use_id: id.into(), parent: parent.map(Into::into), is_error: false, text: String::new(), truncated: false, artifact: None });
@@ -823,6 +896,88 @@ mod tests {
         assert_eq!(step(&c), "s1");
         result(&mut c, "s1", Some("1"));
         assert_eq!(step(&c), "s2");
+    }
+
+    fn from(c: &mut Convo, parent: &str, blocks: Vec<Block>) {
+        c.apply(UiEvent::Assistant { sid: "s".into(), id: "m".into(), parent: Some(parent.into()), blocks });
+    }
+    /// What an agent's pane shows, a line each.
+    fn told(c: &Convo) -> Vec<String> {
+        c.agents[0].talk.rows.iter().map(|r| match r {
+            Row::User(t) => format!("> {t}"),
+            Row::Text(t) => t.to_string(),
+            Row::Turn { took, .. } => (if took.is_some() { "worked" } else { "works" }).into(),
+            _ => "?".into(),
+        }).collect()
+    }
+
+    #[test]
+    fn an_agent_has_its_own_talk() {
+        let mut c = Convo::new("/".into());
+        say(&mut c, vec![tool("1", "Agent", r#"{"prompt":"Read it."}"#)]);
+        agent(&mut c, "a", "1", None);
+        from(&mut c, "1", vec![Block::Text { text: "Looking.".into() }, tool("s1", "Read", "{}")]);
+        assert_eq!(told(&c), ["> Read it.", "works"]);
+        assert!(c.agents[0].talk.started.is_some());
+        c.apply(UiEvent::ToolResult { sid: "s".into(), tool_use_id: "s1".into(), parent: Some("1".into()), is_error: false, text: "fn main".into(), truncated: false, artifact: None });
+        assert_eq!(c.agents[0].step().unwrap().result.as_ref().unwrap().0, "fn main");
+        // In the background, its report comes as a message too: said once.
+        from(&mut c, "1", vec![Block::Text { text: "All good.".into() }]);
+        agent(&mut c, "a", "1", Some(true));
+        assert_eq!(told(&c), ["> Read it.", "worked", "All good."]);
+        assert!(c.agents[0].talk.started.is_none());
+        // None of it is in the conversation, which only counts the steps.
+        let [Row::Turn { rows, .. }] = &c.rows[..] else { panic!() };
+        let [Row::Work { steps, .. }] = &rows[..] else { panic!() };
+        assert_eq!((steps.len(), steps[0].sub), (1, 1));
+    }
+
+    #[test]
+    fn a_report_claude_waited_for_comes_with_the_end() {
+        let mut c = Convo::new("/".into());
+        say(&mut c, vec![tool("1", "Agent", r#"{"prompt":"Read it."}"#)]);
+        agent(&mut c, "a", "1", None);
+        from(&mut c, "1", vec![Block::Text { text: "Looking.".into() }, tool("s1", "Read", "{}")]);
+        agent(&mut c, "a", "1", Some(true));
+        assert_eq!(told(&c), ["> Read it.", "worked", "Report."]);
+    }
+
+    #[test]
+    fn a_woken_agent_goes_on_under_the_message() {
+        let mut c = Convo::new("/".into());
+        say(&mut c, vec![tool("1", "Agent", r#"{"prompt":"Read it."}"#)]);
+        agent(&mut c, "a", "1", None);
+        from(&mut c, "1", vec![Block::Text { text: "Done.".into() }]);
+        agent(&mut c, "a", "1", Some(true));
+        say(&mut c, vec![tool("9", "SendMessage", r#"{"to":"a","message":"Once more."}"#)]);
+        agent(&mut c, "a", "9", None);
+        from(&mut c, "1", vec![tool("s1", "Bash", "{}")]);
+        assert_eq!(told(&c), ["> Read it.", "Done.", "> Once more.", "works"]);
+        agent(&mut c, "a", "9", Some(true));
+        assert_eq!(told(&c)[3..], ["worked", "Report."]);
+    }
+
+    #[test]
+    fn nothing_runs_in_an_agent_that_was_stopped() {
+        let mut c = Convo::new("/".into());
+        say(&mut c, vec![tool("1", "Agent", r#"{"prompt":"Read it."}"#)]);
+        agent(&mut c, "a", "1", None);
+        from(&mut c, "1", vec![tool("s1", "Bash", "{}")]);
+        c.lose_agents();
+        assert_eq!(told(&c), ["> Read it.", "worked"]);
+        assert!(c.agents[0].talk.running().is_none());
+    }
+
+    #[test]
+    fn the_page_of_an_agent_joins_the_others() {
+        let mut c = Convo::new("/".into());
+        say(&mut c, vec![tool("1", "Agent", "{}")]);
+        from(&mut c, "1", vec![tool("s1", "Artifact", "{}")]);
+        let page = super::ArtifactRef { title: None, path: None, url: "https://claude.ai/artifact/x".into() };
+        c.apply(UiEvent::ToolResult { sid: "s".into(), tool_use_id: "s1".into(), parent: Some("1".into()), is_error: false, text: String::new(), truncated: false, artifact: Some(page) });
+        assert_eq!(c.artifacts.len(), 1);
+        assert!(!c.rows.iter().any(|r| matches!(r, Row::Page(_))));
+        assert!(c.agents[0].talk.rows.iter().any(|r| matches!(r, Row::Page(_))));
     }
 
     #[test]

@@ -236,6 +236,8 @@ pub struct Shell {
     pub crowded: bool,
     /// Width left to the conversation, for what it can show in full.
     pub sheet_width: f32,
+    /// Width of the pane beside it.
+    pub side_width: f32,
     /// The browser and servers of each folder.
     pub panes: HashMap<String, Pane>,
     /// The terminals of each folder.
@@ -548,6 +550,7 @@ impl Shell {
             slid: false,
             crowded: false,
             sheet_width: 900.,
+            side_width: 0.,
             panes: HashMap::new(),
             terms: HashMap::new(),
             hands_off: HashSet::new(),
@@ -1271,7 +1274,7 @@ impl Shell {
     // ---------- engine events ----------
 
     pub fn cwd_of(&self, ev: &UiEvent) -> Option<String> {
-        let UiEvent::Assistant { sid, .. } = ev else { return None };
+        let (UiEvent::Assistant { sid, .. } | UiEvent::Agent { sid, .. }) = ev else { return None };
         self.convos.get(sid).map(|c| c.cwd.clone())
     }
 
