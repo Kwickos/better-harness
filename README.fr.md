@@ -61,6 +61,7 @@ Better Harness ne remplace pas Claude Code : il le fait tourner. C'est le **CLI 
 - **Worktrees.** Donne à une conversation sa propre copie du projet, sur sa propre branche.
 - **Des chats sans projet**, pour tout ce qui n'est pas du code.
 - **Écris pendant que Claude travaille.** Ton message attend son tour.
+- **Laisse-le finir.** Le Mac reste éveillé jusqu'à ce que Claude ait terminé, agents en arrière-plan compris, ou qu'il ait besoin de toi.
 - **Demande en aparté.** `⌘;` ou `/btw` : Claude répond sans s'arrêter, et la conversation n'en garde rien.
 - **`@` et `/`** pour citer un fichier ou appeler un skill. Glisse des fichiers, colle une capture.
 - **Ta consommation d'un coup d'œil.** Un cercle pour le contexte et tes limites.

@@ -53,6 +53,7 @@ pub fn fill(s: &mut Shell, cx: &mut Context<Shell>) {
     s.context.insert("new".into(), (84_000, 200_000));
     s.prefs.limits = vec![("five_hour".into(), 0.72, now_ms() as i64 / 1000 + 7800), ("seven_day".into(), 0.61, now_ms() as i64 / 1000 + 260_000)];
     s.live.insert("/Users/demo/Code/better-harness#web".into());
+    s.awake = true;
     s.refresh(cx);
 }
 

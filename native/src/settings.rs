@@ -334,6 +334,10 @@ impl Shell {
                         let on = *on;
                         s.set(cx, |c| c.next_step = on);
                     })), k))
+                    .child(row(tr("Keep the Mac awake", "Garder le Mac éveillé"), tr("As long as Claude works. The screen can still turn off", "Tant que Claude travaille. L'écran peut quand même s'éteindre"), Switch::new("keep-awake").checked(s.keep_awake).color(k.ink).on_click(cx.listener(|s, on: &bool, _, cx| {
+                        let on = *on;
+                        s.set(cx, |c| c.keep_awake = on);
+                    })), k))
                     .child(row(tr("Language", "Langue"), "", choose("language", lang.into()).on_click(cx.listener(move |s, _, _, cx| {
                         let now = s.engine().language;
                         let items = [("system", tr("System", "Système")), ("fr", "Français"), ("en", "English")].map(|(id, name)| {

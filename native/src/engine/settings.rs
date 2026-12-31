@@ -32,6 +32,8 @@ pub struct Settings {
     pub all_tools: bool,
     /// A turn that leaves the user a decision ends with a box: recap, question, buttons (`next_step` tool).
     pub next_step: bool,
+    /// The Mac doesn't fall asleep while a conversation works (engine/awake.rs).
+    pub keep_awake: bool,
     pub recent_dirs: Vec<String>,
     /// Interface language: "system" (default: French if macOS is, English otherwise), "en" or "fr".
     pub language: String,
@@ -64,6 +66,7 @@ impl Default for Settings {
             partial_messages: true,
             all_tools: false,
             next_step: true,
+            keep_awake: true,
             recent_dirs: vec![],
             language: "system".into(),
             worktree_prefix: "claude".into(),

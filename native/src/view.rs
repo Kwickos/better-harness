@@ -9,6 +9,7 @@ use crate::ink::{Ink, ink};
 use crate::motion::{chevron, enter, enter_if, slide};
 use crate::pal::behind;
 use crate::pictures::picture;
+use crate::settings::Tab;
 use crate::side::{Side, head};
 pub use crate::fade::fading;
 use gpui_kit::component::input::Textarea;
@@ -320,7 +321,7 @@ impl Shell {
             .flex_none()
             .w(px(self.prefs.sidebar_width))
             .h_full()
-            .child(div().h(px(BAR + GAP)).pt(px(GAP)).flex_none().flex().items_center().justify_end().pr(px(12.)).window_control_area(WindowControlArea::Drag).child(hint(tool("hide-sidebar", "panel-left", k), tr("Hide the sidebar", "Masquer la barre latérale"), "⌘B").on_click(cx.listener(|s, _, _, cx| s.toggle_sidebar(cx)))))
+            .child(div().h(px(BAR + GAP)).pt(px(GAP)).flex_none().flex().items_center().justify_end().pr(px(12.)).gap(px(2.)).window_control_area(WindowControlArea::Drag).children(self.awake_mark(k, cx)).child(hint(tool("hide-sidebar", "panel-left", k), tr("Hide the sidebar", "Masquer la barre latérale"), "⌘B").on_click(cx.listener(|s, _, _, cx| s.toggle_sidebar(cx)))))
             .child(
                 div()
                     .flex_none()
@@ -589,6 +590,11 @@ impl Shell {
             .into_any_element()
     }
 
+    /// The Mac is kept awake: a click leads to the setting.
+    fn awake_mark(&self, k: &Ink, cx: &mut Cx) -> Option<impl IntoElement + use<>> {
+        self.awake.then(|| hint(tool("awake", "cup", k), tr("The Mac stays awake while Claude works", "Le Mac reste éveillé tant que Claude travaille"), "").on_click(cx.listener(|s, _, _, cx| s.settings_tab(Tab::Talks, cx))))
+    }
+
     // ---------- top of the panel ----------
 
     fn bar(&self, k: &Ink, cx: &mut Cx) -> impl IntoElement + use<> {
@@ -602,7 +608,7 @@ impl Shell {
             .px(px(10.))
             .gap(px(8.))
             // Room for the window buttons, which then sit on the panel.
-            .when(!self.sidebar_shown(), |d| d.pl(px(78.)).child(hint(tool("show-sidebar", "panel-left", k), tr("Show the sidebar", "Afficher la barre latérale"), "⌘B").on_click(cx.listener(|s, _, _, cx| s.toggle_sidebar(cx)))));
+            .when(!self.sidebar_shown(), |d| d.pl(px(78.)).child(hint(tool("show-sidebar", "panel-left", k), tr("Show the sidebar", "Afficher la barre latérale"), "⌘B").on_click(cx.listener(|s, _, _, cx| s.toggle_sidebar(cx)))).children(self.awake_mark(k, cx)));
         if self.settings.is_some() {
             return row;
         }

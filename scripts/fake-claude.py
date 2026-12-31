@@ -49,10 +49,6 @@ while True:
             body = {"response": f"On the side: \"{msg['request']['question']}\"", "synthetic": False}
         send({"type": "control_response", "response": {"subtype": "success", "request_id": msg["request_id"],
                                                         "response": body}})
-        if sub == "initialize":
-            send({"type": "system", "subtype": "init", "session_id": session_id, "cwd": ".",
-                  "model": "fake-model", "tools": ["Bash", "Read", "Edit"], "permissionMode": "default",
-                  "mcp_servers": [{"name": "demo", "status": "connected"}]})
         continue
     if msg.get("type") != "user":
         continue
@@ -60,6 +56,10 @@ while True:
     t0 = time.time()
     prompt = msg["message"]["content"]
     mid = f"msg_{uuid.uuid4().hex[:10]}"
+    # The real CLI opens every turn with it (checked on 2.1.358).
+    send({"type": "system", "subtype": "init", "session_id": session_id, "cwd": ".",
+          "model": "fake-model", "tools": ["Bash", "Read", "Edit"], "permissionMode": "default",
+          "mcp_servers": [{"name": "demo", "status": "connected"}]})
     send({"type": "system", "subtype": "status", "status": "requesting"})
     if "lon" in prompt.lower():  # "long" (tolerates truncated input)
         # Measurement mode: ~20 s of continuous streaming (≈80 deltas/s), no tool.

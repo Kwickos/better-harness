@@ -4,6 +4,7 @@
 
 pub mod app_tool;
 pub mod artifacts;
+pub mod awake;
 pub mod chats;
 pub mod cli_updates;
 pub mod events;

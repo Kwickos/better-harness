@@ -97,6 +97,7 @@ fn main() {
         hub.set_channel(tx.clone());
         hub.restore();
         rt::spawn(hub.clone().supervise());
+        rt::spawn(hub.clone().stay_awake());
         // Warms up the shell PATH lookup so the first message goes out fast.
         rt::spawn(async {
             shellenv::path().await;
